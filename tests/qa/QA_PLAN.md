@@ -1,72 +1,68 @@
-# Quality Validation Plan — Phase 3.5 + G3.11
+# Quality Validation Plan — Local QA and Commissioned Provider Smoke
 
 ## Purpose
 
-Run every tool with real API keys, inspect outputs (see images, listen to audio, watch video), find gaps, fix them. This is the gate before calling Phase 3.5 "Verified."
+Keep local deterministic QA separate from paid or credentialed provider acceptance. Local scripts may be run repeatedly. Provider generation must run through an approved OpenMontage project with explicit cost, timeout, output, and no-retry contracts.
 
-## Test Scripts (all ready to run)
+## Local QA Scripts Present in This Repository
 
-| Script | Tools Tested | API Keys Used | Est. Cost |
-|--------|-------------|---------------|-----------|
-| `test_01_tts.py` | `elevenlabs_tts` (ElevenLabs) | ELEVENLABS_API_KEY | ~$0.02 |
-| `test_02_image_gen.py` | `image_gen` (GPT Image 2 + FLUX) | OPENAI_API_KEY, FAL_AI_API_KEY | ~$0.15 |
-| `test_03_music.py` | `music_gen` (ElevenLabs) | ELEVENLABS_API_KEY | ~$0.10 |
-| `test_04_audio_mix.py` | `audio_mixer` | None (ffmpeg only) | $0 |
-| `test_05_video_compose.py` | `video_compose` | None (ffmpeg only) | $0 |
-| `test_06_video_stitch.py` | `video_stitch` | None (ffmpeg only) | $0 |
-| `test_07_playbook_intelligence.py` | `playbook_loader.py` functions | None (pure Python) | $0 |
-| `test_08_end_to_end.py` | Full animated-explainer pipeline | None (ffmpeg fixtures) | $0 |
+| Script | Tools Tested | Network / API Keys | Cost |
+|--------|--------------|--------------------|------|
+| `test_04_audio_mix.py` | `audio_mixer` | None | $0 |
+| `test_05_video_compose.py` | `video_compose` | None | $0 |
+| `test_06_video_stitch.py` | `video_stitch` | None | $0 |
+| `test_07_playbook_intelligence.py` | Playbook loader and design rules | None | $0 |
+| `test_08_end_to_end.py` | Fixture-backed animated-explainer path | None | $0 |
+| `test_09_hyperframes_compose.py` | HyperFrames composition integration | None | $0 |
+
+The table is an inventory, not a blanket verification claim. Check the current test output before reporting a script as passing.
+
+## Commissioned Provider Acceptance
+
+Credentialed TTS, image, music, avatar, and video providers are not represented by reusable paid QA scripts. Accept them through a real project workspace under `projects/<project-id>/` so prompts, decisions, media, costs, and validation reports remain visible to Backlot.
+
+For every paid call:
+
+1. Name the exact OpenMontage selector/provider tool and endpoint or model.
+2. Record approval, expected cost, hard total budget, timeout, output path, and success criteria.
+3. Complete all local validation before readiness or account access.
+4. Invoke the provider once; do not retry or substitute after an ambiguous or billable failure.
+5. Validate downloaded media with `ffprobe` before publication.
+6. Record the actual result and reported cost in the project ledger.
+
+OpenZeke music policy uses the private ACE-Step service through `music_gen` by default. ElevenLabs music is explicit, paid, and never an automatic fallback. MuAPI video is explicit and non-substitutable.
 
 ## Inspection Protocol
 
 For each output:
-1. **Audio files**: Use `ffprobe` for format/duration/channels, then LISTEN (play in media player or use Whisper to verify content matches prompt)
-2. **Image files**: Use `ffprobe` for dimensions, then VIEW (open image, check composition, text readability, style match)
-3. **Video files**: Use `ffprobe` for resolution/fps/duration/codec, then WATCH (check A/V sync, transitions, subtitle timing)
-4. **Design intelligence**: Run against all 3 playbooks, verify contrast ratios match manual calculation, check CVD warnings are accurate
 
-## Known Risk Areas
+1. **Audio:** use `ffprobe` for format, duration, sample rate, and channels; then listen for intelligibility, artifacts, clipping, and prompt fit.
+2. **Images:** inspect dimensions and view the artifact for composition, legibility, watermarking, and style consistency.
+3. **Video:** use `ffprobe` for resolution, frame rate, duration, codecs, and streams; then watch for A/V sync, continuity, transition, subtitle, and framing defects.
+4. **Design intelligence:** validate the selected playbook or atelier taste profile, contrast, typography, spacing, and forbidden patterns.
 
-| Area | Risk | How to Validate |
-|------|------|-----------------|
-| TTS voice selection | Default voice may not match playbook mood | Test with multiple voice IDs, compare against playbook `voice_style` |
-| Image gen consistency | GPT Image/FLUX outputs vary wildly per prompt | Test with playbook `image_prompt_prefix` prepended |
-| Music duration alignment | Music may not match narration duration | Compare `music.duration` vs `tts.duration`, check padding/looping |
-| Audio ducking timing | Ducking may cut music too aggressively | Inspect waveform: music should duck ~6dB under speech, recover smoothly |
-| Video stitch transitions | Crossfade may flicker with mismatched codecs | Test with both matching and mismatched clips, check `auto_normalize` |
-| Subtitle burn-in | Font size/position may clip on mobile formats | Test with 9:16 (TikTok) and 16:9 (YouTube) profiles |
-| Remotion render | Components may fail with real data | Build a test composition with all 8 components, render at 1080p |
-| Playbook contrast | Edge cases in dark-on-dark or light-on-light themes | Test with all 3 playbooks + a deliberately low-contrast custom one |
-
-## Run Order
+## Local Run Order
 
 ```bash
-cd C:/Users/ishan/Documents/OpenMontage
+cd /path/to/OpenMontage
 
-# Phase 1: Individual tools (can run in parallel)
-python tests/qa/test_01_tts.py
-python tests/qa/test_02_image_gen.py
-python tests/qa/test_03_music.py
-
-# Phase 2: Composition (depends on Phase 1 outputs)
+# Independent local tools
 python tests/qa/test_04_audio_mix.py
 python tests/qa/test_05_video_compose.py
 python tests/qa/test_06_video_stitch.py
-
-# Phase 3: Intelligence validation (no API calls)
 python tests/qa/test_07_playbook_intelligence.py
+python tests/qa/test_09_hyperframes_compose.py
 
-# Phase 4: Full pipeline
+# Fixture-backed pipeline after the local tools
 python tests/qa/test_08_end_to_end.py
 ```
 
 ## Success Criteria
 
-- [ ] All 3 TTS samples: clear speech, correct content, no artifacts, ≥44.1kHz
-- [ ] All 4 images: match prompt intent, correct dimensions, no watermarks, good composition
-- [ ] Both music tracks: match mood prompt, correct duration (±2s), no abrupt cuts
-- [ ] Audio mix: speech clearly above music, ducking smooth, no clipping
-- [ ] Video compose: A/V sync within 50ms, correct resolution, playable in VLC
-- [ ] Video stitch: smooth transitions, no frame drops, PIP correctly positioned
-- [ ] Playbook intelligence: all 3 playbooks pass a11y, contrast ratios within 0.1 of manual calc
-- [ ] End-to-end: 60-second explainer renders without errors, all stages checkpoint correctly
+- [ ] Audio mix keeps speech intelligible, avoids clipping, and applies smooth fades/ducking.
+- [ ] Video composition is playable at the requested profile with correct subtitles and A/V sync.
+- [ ] Stitching has no frame drops or transition flashes across the tested layouts.
+- [ ] Playbook intelligence passes schema, accessibility, and contrast checks.
+- [ ] HyperFrames either renders successfully on its locked runtime or reports a clear unavailable-runtime blocker.
+- [ ] Fixture-backed end-to-end production completes its checkpoints and renders a valid final artifact.
+- [ ] Any commissioned provider smoke has a project-scoped decision log, cost ledger, one-call evidence, media validation, and human review notes.

@@ -27,6 +27,7 @@ class VideoSelector(BaseTool):
     MOTION_REQUIRED_OPERATIONS = frozenset({"image_to_video", "reference_to_video"})
     # Default score gap for the preferred_provider override (see input_schema).
     PREFERRED_PROVIDER_GAP = 0.15
+    NON_SUBSTITUTABLE_PROVIDERS = frozenset({"muapi"})
 
     capabilities = [
         "text_to_video", "image_to_video", "stock_video",
@@ -65,6 +66,7 @@ class VideoSelector(BaseTool):
                     "falls more than this far below the overall top, the preference is ignored "
                     "and the top-ranked provider wins. Default 0.15 — honors a preference unless "
                     "it would drag selection to a drastically worse provider."
+                    " Providers in NON_SUBSTITUTABLE_PROVIDERS are always fail-closed instead."
                 ),
             },
             "allowed_providers": {"type": "array", "items": {"type": "string"}},
@@ -208,6 +210,29 @@ class VideoSelector(BaseTool):
                 "description": "Optional provenance metadata for custom workflow dependencies.",
             },
             "output_path": {"type": "string"},
+            "model": {
+                "type": "string",
+                "description": "Explicit provider model/endpoint slug; required by MuAPI.",
+            },
+            "provider_inputs": {
+                "type": "object",
+                "description": "Provider-specific input object; required for non-generic MuAPI fields.",
+            },
+            "paid_call_approved": {
+                "type": "boolean",
+                "description": "Explicit approval for a paid provider call; required by MuAPI.",
+            },
+            "expected_cost_usd": {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "description": "Expected paid spend surfaced before execution; required by MuAPI.",
+            },
+            "timeout_seconds": {
+                "type": "integer",
+                "minimum": 30,
+                "maximum": 600,
+                "description": "Provider wait ceiling in seconds; MuAPI never exceeds 600.",
+            },
         },
     }
 
@@ -295,6 +320,15 @@ class VideoSelector(BaseTool):
         task_context = self._prepare_task_context(inputs)
         tool, score = self._select_best_tool(inputs, candidates, task_context)
         if tool is None:
+            preferred = str(inputs.get("preferred_provider", "auto"))
+            if preferred in self.NON_SUBSTITUTABLE_PROVIDERS:
+                return ToolResult(
+                    success=False,
+                    error=(
+                        f"Preferred video provider '{preferred}' is unavailable or the request "
+                        "is incomplete; no substitute was selected."
+                    ),
+                )
             return ToolResult(success=False, error="No video generation provider available.")
 
         # Adapt input keys: stock tools use 'query' while generators use 'prompt'
@@ -303,6 +337,15 @@ class VideoSelector(BaseTool):
             required = tool.input_schema.get("properties", {})
             if "query" in required and "query" not in adapted:
                 adapted["query"] = adapted.get("prompt", "")
+
+        if tool.provider in self.NON_SUBSTITUTABLE_PROVIDERS:
+            provider_inputs = adapted.get("provider_inputs") or {}
+            if isinstance(provider_inputs, dict):
+                provider_inputs = dict(provider_inputs)
+                for key in ("duration", "aspect_ratio"):
+                    if key in adapted:
+                        provider_inputs.setdefault(key, adapted[key])
+                adapted["provider_inputs"] = provider_inputs
 
         # Auto-resolve reference_image_path to a URL for providers that need it
         if adapted.get("operation") == "image_to_video" and adapted.get("reference_image_path"):
@@ -342,7 +385,7 @@ class VideoSelector(BaseTool):
         Respects preferred_provider and environment hints as tie-breakers,
         but the scoring engine drives the primary selection.
         """
-        from lib.scoring import rank_providers, ProviderScore
+        from lib.scoring import rank_providers
 
         preferred = inputs.get("preferred_provider", "auto")
         allowed = set(inputs.get("allowed_providers") or [])
@@ -375,6 +418,15 @@ class VideoSelector(BaseTool):
 
         def _tool_for(score: object) -> BaseTool | None:
             return selectable_by_name.get(getattr(score, "tool_name", None))
+
+        if preferred in self.NON_SUBSTITUTABLE_PROVIDERS:
+            preferred_score = next(
+                (s for s in rankings if s.provider == preferred and _tool_for(s) is not None),
+                None,
+            )
+            if preferred_score is not None:
+                return _tool_for(preferred_score), preferred_score
+            return None, None
 
         # If a preferred provider is explicitly requested, honor it ONLY when its
         # best ranked tool is within a configurable score gap of the overall top.
@@ -515,6 +567,11 @@ class VideoSelector(BaseTool):
     def _tool_selectable(self, tool: BaseTool, inputs: dict[str, object]) -> bool:
         """A provider is selectable if it is AVAILABLE, or if it can serve a
         caller-supplied custom workflow even while bundled models report DEGRADED."""
+        eligibility = getattr(tool, "is_selectable", None)
+        if callable(eligibility) and not bool(eligibility(inputs)):
+            return False
+        if bool(getattr(tool, "defer_readiness_to_execute", False)):
+            return True
         if tool.get_status() == ToolStatus.AVAILABLE:
             return True
         return self._custom_workflow_eligible(tool, inputs)

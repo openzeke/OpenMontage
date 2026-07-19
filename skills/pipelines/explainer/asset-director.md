@@ -53,7 +53,7 @@ Asset Task:
 Also create tasks for:
 - **Narration audio** — one per script section (use `tts_selector` or a concrete TTS provider)
 - **Background music** — one track for the whole video (use `music_gen` or select from library)
-- **Sound effects** — per playbook's `sfx_style` (optional, use `music_gen` or stock)
+- **Sound effects** — per playbook's `sfx_style` (optional; use stock assets)
 
 ### Step 2: Check Budget
 
@@ -136,7 +136,7 @@ Process asset tasks grouped by tool for efficiency:
 3. Source the background track in this priority order:
    - **User-selected library track**: If the proposal specified a track from `music_library/`, copy it to `projects/<project>/assets/music/background_music.mp3`
    - **User music library (`music_library/`)**: If the folder exists and has tracks, pick the best match for the playbook's `audio.music_mood`. List candidates by filename and let the EP decide.
-   - **Music generation API**: Use `music_gen` (ElevenLabs) or `suno_music` if available. Check status via registry first — if the tool is unavailable or quota-exhausted, skip immediately (do NOT attempt and fail silently).
+   - **Music generation API**: Use `music_gen`, which defaults to private ACE-Step. ElevenLabs requires explicit provider selection and paid-call approval; Suno is disabled by policy. Check status via registry first—if the selected provider is unavailable, skip immediately (do NOT attempt and fail silently).
    - **No music available**: Log this clearly in the asset manifest as `"music_status": "unavailable"` with the reason. Do NOT silently produce a video without music — the EP and user should know.
 4. Duration should be at least as long as total video duration. If shorter, it can be looped by the compose stage.
 5. Verify the audio file exists at `projects/<project>/assets/music/background_music.mp3`

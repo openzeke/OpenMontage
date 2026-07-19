@@ -532,6 +532,16 @@ Check music availability in this order and present the options:
 2. **Music generation APIs:** Check which music tools are available via the registry (`registry.get_by_capability("music_generation")`). Report their status honestly — include quota status if known.
 3. **Royalty-free sources:** Note if the user can provide their own track (e.g., from YouTube Audio Library, Jamendo, or other free sources). Offer the `music_library/` drop path.
 
+**OpenZeke provider policy:** prefer `music_gen`/`ace_step_music` backed by the
+private ACE-Step 1.5 service. Never select `suno_music`; the deployment sets
+`SUNO_DISABLED=true`. ElevenLabs music is never an automatic fallback: use the
+explicit `elevenlabs_music` provider (or select `provider="elevenlabs"` through
+`music_gen`) and require `paid_call_approved=true`. ElevenLabs remains
+preferred for premium TTS. For MuAPI video, require `preferred_provider="muapi"`,
+an explicit endpoint in `model`, `provider_inputs`, integer `duration`,
+`aspect_ratio`, `output_path`, `expected_cost_usd`, `timeout_seconds`, and
+`paid_call_approved=true`; never rely on an implicit paid model or retry.
+
 **Always present the user with explicit choices:**
 - Use a track from their library (which one?)
 - Provide a different track (drop it in `music_library/`)

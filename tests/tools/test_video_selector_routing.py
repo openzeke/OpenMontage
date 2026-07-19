@@ -23,7 +23,8 @@ from typing import Any
 
 import pytest
 
-from tools.base_tool import ToolStatus
+from tools.base_tool import ToolResult, ToolStatus
+from tools.video.muapi_video import MuAPIVideo
 from tools.video.video_selector import VideoSelector
 
 
@@ -279,3 +280,182 @@ def test_estimate_cost_zero_when_no_providers():
     sel = VideoSelector()
     sel._providers = lambda: []  # type: ignore[assignment]
     assert sel.estimate_cost({"prompt": "x"}) == 0.0
+
+
+def test_selector_schema_exposes_explicit_muapi_contract():
+    properties = VideoSelector.input_schema["properties"]
+
+    assert {"model", "provider_inputs", "paid_call_approved", "expected_cost_usd", "timeout_seconds"} <= set(properties)
+
+
+def test_complete_explicit_muapi_request_cannot_be_outscored(monkeypatch, rankings, tmp_path):
+    muapi = MuAPIVideo()
+    other = _StubTool("other_video", "other")
+    captured: dict[str, Any] = {}
+    other_called = False
+
+    monkeypatch.setattr(muapi, "get_status", lambda: ToolStatus.AVAILABLE)
+
+    def execute_muapi(inputs):
+        captured.update(inputs)
+        return ToolResult(success=True, data={})
+
+    def execute_other(inputs):
+        nonlocal other_called
+        other_called = True
+        return ToolResult(success=True, data={})
+
+    monkeypatch.setattr(muapi, "execute", execute_muapi)
+    other.execute = execute_other  # type: ignore[attr-defined]
+    rankings.extend(
+        [
+            _ScoreStub("other_video", "other", 0.99),
+            _ScoreStub("muapi_video", "muapi", 0.10),
+        ]
+    )
+    selector = VideoSelector()
+    selector._providers = lambda: [other, muapi]  # type: ignore[assignment]
+
+    result = selector.execute(
+        {
+            "preferred_provider": "muapi",
+            "model": "seedance-2-mini-text-to-video",
+            "prompt": "explicit MuAPI clip",
+            "output_path": str(tmp_path / "clip.mp4"),
+            "provider_inputs": {"seed": 7},
+            "duration": 5,
+            "aspect_ratio": "9:16",
+            "paid_call_approved": True,
+            "expected_cost_usd": 0.42,
+            "timeout_seconds": 600,
+        }
+    )
+
+    assert result.success is True
+    assert result.data["selected_provider"] == "muapi"
+    assert other_called is False
+    assert captured["provider_inputs"] == {"seed": 7, "duration": 5, "aspect_ratio": "9:16"}
+
+
+def test_muapi_selector_defers_authenticated_readiness_until_secure_execute(
+    monkeypatch, rankings, tmp_path
+):
+    muapi = MuAPIVideo()
+    status_calls = 0
+    executed = False
+
+    def status():
+        nonlocal status_calls
+        status_calls += 1
+        raise AssertionError("selector must defer authenticated MuAPI readiness")
+
+    def execute(inputs):
+        nonlocal executed
+        executed = True
+        return ToolResult(success=False, error="staging probe")
+
+    monkeypatch.setattr(muapi, "get_status", status)
+    monkeypatch.setattr(muapi, "execute", execute)
+    rankings.append(_ScoreStub("muapi_video", "muapi", 1.0))
+    selector = VideoSelector()
+    selector._providers = lambda: [muapi]  # type: ignore[assignment]
+
+    result = selector.execute(
+        {
+            "preferred_provider": "muapi",
+            "model": "seedance-2-mini-text-to-video",
+            "prompt": "explicit MuAPI clip",
+            "provider_inputs": {},
+            "duration": 5,
+            "aspect_ratio": "16:9",
+            "output_path": str(tmp_path / "clip.mp4"),
+            "paid_call_approved": True,
+            "expected_cost_usd": 0.42,
+            "timeout_seconds": 600,
+        }
+    )
+
+    assert result.success is False
+    assert executed is True
+    assert status_calls == 0
+
+
+def test_muapi_selector_rejects_invalid_local_request_before_readiness(
+    monkeypatch, rankings, tmp_path
+):
+    muapi = MuAPIVideo()
+    status_calls = 0
+
+    def status():
+        nonlocal status_calls
+        status_calls += 1
+        return ToolStatus.AVAILABLE
+
+    monkeypatch.setattr(muapi, "get_status", status)
+    rankings.append(_ScoreStub("muapi_video", "muapi", 1.0))
+    selector = VideoSelector()
+    selector._providers = lambda: [muapi]  # type: ignore[assignment]
+
+    result = selector.execute(
+        {
+            "preferred_provider": "muapi",
+            "model": "seedance-2-mini-text-to-video",
+            "prompt": "explicit MuAPI clip",
+            "provider_inputs": {},
+            "duration": 5,
+            "aspect_ratio": "16:9",
+            "output_path": str(tmp_path / "clip.txt"),
+            "paid_call_approved": True,
+            "expected_cost_usd": 0.42,
+            "timeout_seconds": 600,
+        }
+    )
+
+    assert result.success is False
+    assert status_calls == 0
+
+
+@pytest.mark.parametrize("available", [True, False])
+def test_explicit_muapi_request_fails_without_substitution(
+    monkeypatch, rankings, tmp_path, available
+):
+    muapi = MuAPIVideo()
+    other = _StubTool("other_video", "other")
+    other_called = False
+    monkeypatch.setattr(
+        muapi,
+        "get_status",
+        lambda: ToolStatus.AVAILABLE if available else ToolStatus.UNAVAILABLE,
+    )
+
+    def execute_other(inputs):
+        nonlocal other_called
+        other_called = True
+        return ToolResult(success=True, data={})
+
+    other.execute = execute_other  # type: ignore[attr-defined]
+    rankings.extend(
+        [
+            _ScoreStub("other_video", "other", 0.99),
+            _ScoreStub("muapi_video", "muapi", 0.10),
+        ]
+    )
+    selector = VideoSelector()
+    selector._providers = lambda: [other, muapi]  # type: ignore[assignment]
+    request = {
+        "preferred_provider": "muapi",
+        "model": "seedance-2-mini-text-to-video",
+        "prompt": "explicit MuAPI clip",
+        "output_path": str(tmp_path / "clip.mp4"),
+        "paid_call_approved": True,
+        "expected_cost_usd": 0.42,
+    }
+    if available:
+        request.pop("paid_call_approved")
+
+    result = selector.execute(request)
+
+    assert result.success is False
+    assert result.error is not None
+    assert "no substitute" in result.error.lower()
+    assert other_called is False

@@ -69,7 +69,7 @@ class MusicLibrary(BaseTool):
         "Override the location with the MUSIC_LIBRARY_DIR environment variable."
     )
 
-    agent_skills = ["music"]
+    agent_skills = []
 
     capabilities = ["list_user_music_tracks"]
     supports = {
@@ -83,7 +83,7 @@ class MusicLibrary(BaseTool):
         "knowing music options at the proposal stage",
     ]
     not_good_for = [
-        "generating new music (use music_gen / suno_music)",
+        "generating new music (use music_gen / ace_step_music)",
         "searching an external catalog (use freesound_music / pixabay_music)",
     ]
 

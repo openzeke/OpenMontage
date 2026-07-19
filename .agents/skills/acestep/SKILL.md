@@ -1,264 +1,157 @@
 ---
 name: acestep
-description: AI music generation with ACE-Step 1.5 — background music, vocal tracks, covers, stem extraction for video production. Use when generating music, soundtracks, jingles, or working with audio stems. Triggers include background music, soundtrack, jingle, music generation, stem extraction, cover, style transfer, or musical composition tasks.
+description: Use when generating background music or songs through OpenMontage's private ACE-Step 1.5 HTTP adapter. Covers readiness, supported inputs, instrumental defaults, output verification, and explicit paid-provider policy.
+version: 1.0.0
+author: OpenMontage
+license: MIT
+metadata:
+  hermes:
+    tags: [music, ace-step, audio-generation, openmontage]
+    related_skills: []
 ---
 
 # ACE-Step 1.5 Music Generation
 
-Open-source music generation (MIT license) via `tools/music_gen.py`. Runs on RunPod serverless.
-Requires `RUNPOD_API_KEY` and `RUNPOD_ACESTEP_ENDPOINT_ID` in `.env` (run `--setup` to create endpoint).
+## Overview
 
-## Quick Reference
+OpenMontage integrates ACE-Step through `tools/audio/ace_step_music.py`. The tool is an authenticated HTTP client for a separately hosted private ACE-Step service; it does not run inference on the caller and does not use RunPod.
 
-```bash
-# Basic generation
-python tools/music_gen.py --prompt "Upbeat tech corporate" --duration 60 --output bg.mp3
+`music_gen` is the policy selector. It chooses ACE-Step by default. ElevenLabs is a separate, explicit paid route that requires `provider="elevenlabs"` and `paid_call_approved=true`. Suno is disabled by deployment policy.
 
-# With musical control
-python tools/music_gen.py --prompt "Calm ambient piano" --duration 30 --bpm 72 --key "D Major" --output ambient.mp3
+## When to Use
 
-# Scene presets (video production)
-python tools/music_gen.py --preset corporate-bg --duration 60 --output bg.mp3
-python tools/music_gen.py --preset tension --duration 20 --output problem.mp3
-python tools/music_gen.py --preset cta --brand digital-samba --duration 15 --output cta.mp3
+Use ACE-Step for:
 
-# Vocals with lyrics
-python tools/music_gen.py --prompt "Indie pop jingle" --lyrics "[verse]\nBuild it better\nShip it faster" --duration 30 --output jingle.mp3
+- Instrumental background music for video
+- Text-to-music generation from mood, genre, instrument, and pacing descriptions
+- Vocal tracks when the user explicitly supplies lyrics and disables instrumental mode
+- Seeded iterations against the private ACE-Step service
 
-# Cover / style transfer
-python tools/music_gen.py --cover --reference theme.mp3 --prompt "Jazz piano version" --duration 60 --output jazz_cover.mp3
+Do not use this adapter for:
 
-# Stem extraction
-python tools/music_gen.py --extract vocals --input mixed.mp3 --output vocals.mp3
+- Sound effects
+- Cover/style transfer from reference audio
+- Stem extraction
+- BPM, key-signature, preset, repaint, lego, or completion controls
+- Tracks shorter than 10 seconds
 
-# List presets
-python tools/music_gen.py --list-presets
+Those operations are not in the adapter contract.
+
+## Readiness Contract
+
+The adapter requires:
+
+```dotenv
+ACESTEP_API_URL=
+ACESTEP_API_KEY=
 ```
 
-## Creating a Song (Step by Step)
+It also requires an executable `ffprobe` on the OpenMontage host. The service is ready only when its `/health` response reports:
 
-### 1. Instrumental background track (simplest)
-```bash
-python tools/music_gen.py --prompt "Upbeat indie rock, driving drums, jangly guitar" --duration 60 --bpm 120 --key "G Major" --output track.mp3
+- `code: 200`
+- `data.status: "ok"`
+- `data.models_initialized: true`
+- a non-empty `data.loaded_model`
+
+Use registry status as the source of truth. An environment variable alone does not prove readiness.
+
+```python
+from tools.tool_registry import registry
+
+registry.ensure_discovered()
+tool = registry.get("ace_step_music")
+assert tool is not None
+tool.get_status()
 ```
 
-### 2. Song with vocals and lyrics
-Write lyrics in a temp file or pass inline. Use structure tags to control song sections.
+Completion criterion: status is `available`; otherwise stop and report the service-readiness reason instead of selecting a paid fallback.
 
-```bash
-# Write lyrics to a file first (recommended for longer songs)
-cat > /tmp/lyrics.txt << 'LYRICS'
-[Verse 1]
-Walking through the morning light
-Coffee in my hand feels right
-Another day to build and dream
-Nothing's ever what it seems
+## Supported Request
 
-[Chorus - anthemic]
-WE KEEP MOVING FORWARD
-Through the noise and doubt
-We keep moving forward
-That's what it's about
-
-[Verse 2]
-Screens are glowing late at night
-Shipping code until it's right
-The deadline's close but so are we
-Almost there, just wait and see
-
-[Chorus - bigger]
-WE KEEP MOVING FORWARD
-Through the noise and doubt
-We keep moving forward
-That's what it's about
-
-[Outro - fade]
-(Moving forward...)
-LYRICS
-
-# Generate the song
-python tools/music_gen.py \
-  --prompt "Upbeat indie rock anthem, male vocal, driving drums, electric guitar, studio polish" \
-  --lyrics "$(cat /tmp/lyrics.txt)" \
-  --duration 60 \
-  --bpm 128 \
-  --key "G Major" \
-  --output my_song.mp3
+```python
+request = {
+    "prompt": "warm cinematic ambient score, restrained piano, soft strings",
+    "duration_seconds": 60,
+    "output_path": "projects/example/assets/music/background_music.mp3",
+    "force_instrumental": True,
+}
 ```
 
-### 3. Using a preset for video background
-```bash
-python tools/music_gen.py --preset tension --duration 20 --output problem_scene.mp3
+Supported fields:
+
+| Field | Required | Contract |
+|---|---:|---|
+| `prompt` | yes | Non-empty music description |
+| `duration_seconds` | yes | 10-600 seconds |
+| `output_path` | yes | Explicit `.mp3` path |
+| `force_instrumental` | no | Defaults to `true` |
+| `lyrics` | no | Used only when instrumental mode is disabled |
+| `thinking` | no | Defaults to `false` |
+| `seed` | no | Integer seed for repeatable iteration |
+
+For video background music, keep `force_instrumental=true` unless the user explicitly requests vocals. Derive duration from the approved production runtime; do not silently default it.
+
+## Execution Workflow
+
+1. **Load policy.** Use `music_gen` for normal orchestration or `ace_step_music` for an explicit ACE request. Do not select `suno_music`.
+2. **Validate first.** Require a non-empty prompt, 10-600 second duration, and explicit `.mp3` destination.
+3. **Check readiness.** Confirm registry status is available before generation.
+4. **Generate once.** ACE requests have no automatic retries; a timed-out or failed task must be reported, not duplicated.
+5. **Verify artifact.** Require `ToolResult.success=true`, the requested path in `artifacts`, and a decoder-valid MP3 at exactly that path.
+6. **Review audibly.** Listen for mood, duration, clipping, artifacts, and unwanted vocals before composition.
+
+Example direct invocation:
+
+```python
+from tools.audio.ace_step_music import AceStepMusic
+
+result = AceStepMusic().execute(request)
+if not result.success:
+    raise RuntimeError(result.error)
 ```
 
-### Key tips for good results
-- **Caption = overall style** (genre, instruments, mood, production quality)
-- **Lyrics = temporal structure** (verse/chorus flow, vocal delivery)
-- **UPPERCASE in lyrics** = high vocal intensity
-- **Parentheses** = background vocals: "We rise (together)"
-- **Keep 6-10 syllables per line** for natural rhythm
-- **Don't describe the melody in the caption** — describe the *sound* and *feeling*
-- **Use `--seed`** to lock randomness when iterating on prompt/lyrics
+Completion criterion: the result is successful, the artifact exists at the explicit destination, `ffprobe` recognizes an MP3 audio stream, and human review accepts the track.
 
-## Scene Presets
+## Safety and Publication
 
-| Preset | BPM | Key | Use Case |
-|--------|-----|-----|----------|
-| `corporate-bg` | 110 | C Major | Professional background, presentations |
-| `upbeat-tech` | 128 | G Major | Product launches, tech demos |
-| `ambient` | 72 | D Major | Overview slides, reflective content |
-| `dramatic` | 90 | D Minor | Reveals, announcements |
-| `tension` | 85 | A Minor | Problem statements, challenges |
-| `hopeful` | 120 | C Major | Solution reveals, resolutions |
-| `cta` | 135 | E Major | Call to action, closing energy |
-| `lofi` | 85 | F Major | Screen recordings, coding demos |
+The adapter:
 
-## Task Types
+- Sends bearer credentials only in HTTP headers
+- Rejects redirects for generation, polling, and download requests
+- Accepts artifact downloads only from the configured ACE-Step origin
+- Caps downloads at 100 MiB
+- Stages downloads beside the destination
+- Decoder-validates MP3 content before atomic replacement
+- Preserves an existing destination when validation or publication fails
 
-### text2music (default)
-Generate music from text prompt + optional lyrics.
+Never log or include `ACESTEP_API_KEY` in prompts, command arguments, artifacts, or returned errors.
 
-### cover
-Style transfer from reference audio. Control blend with `--cover-strength` (0.0-1.0):
-- **0.2** — Loose style inspiration (more creative freedom)
-- **0.5** — Balanced style transfer
-- **0.7** — Close to original structure (default)
-- **1.0** — Maximum fidelity to source
+## Provider Policy
 
-### extract
-Stem separation — isolate individual tracks from mixed audio.
-Tracks: `vocals`, `drums`, `bass`, `guitar`, `piano`, `keyboard`, `strings`, `brass`, `woodwinds`, `other`
+If ACE-Step is unavailable:
 
-### repaint (future)
-Regenerate a specific time segment within existing audio while preserving the rest.
+1. Report ACE-Step unavailable.
+2. Do not automatically call ElevenLabs.
+3. Offer ElevenLabs only as an explicit paid choice.
+4. Require cost disclosure and `paid_call_approved=true` before invoking it.
+5. Never offer Suno while policy-disabled.
 
-### lego (future, requires base model)
-Generate individual instrument tracks within an existing audio context.
+## Common Pitfalls
 
-### complete (future, requires base model)
-Extend partial compositions by adding specified instruments.
+1. **Using legacy RunPod instructions.** This adapter uses `ACESTEP_API_URL` and `ACESTEP_API_KEY`, not `RUNPOD_*` variables.
+2. **Calling a nonexistent CLI.** Use `tools/audio/ace_step_music.py` through the tool registry; there is no `tools/music_gen.py` command-line interface.
+3. **Requesting unsupported controls.** BPM, key, presets, covers, and stems are not implemented.
+4. **Generating before destination validation.** Always preflight the explicit `.mp3` path before service work.
+5. **Treating availability as fallback permission.** ElevenLabs requires explicit selection and approval even when configured.
 
-## Prompt Engineering
+## Verification Checklist
 
-### Caption Writing — Layer Dimensions
-
-Write captions by layering multiple descriptive dimensions rather than single-word descriptions.
-
-**Dimensions to include:**
-- **Genre/Style**: pop, rock, jazz, electronic, lo-fi, synthwave, orchestral
-- **Emotion/Mood**: melancholic, euphoric, dreamy, nostalgic, intimate, tense
-- **Instruments**: acoustic guitar, synth pads, 808 drums, strings, brass, piano
-- **Timbre**: warm, crisp, airy, punchy, lush, polished, raw
-- **Era**: "80s synth-pop", "modern indie", "classical romantic"
-- **Production**: lo-fi, studio-polished, live recording, cinematic
-- **Vocal**: breathy, powerful, falsetto, raspy, spoken word (or "instrumental")
-
-**Good**: "Slow melancholic piano ballad with intimate female vocal, warm strings building to powerful chorus, studio-polished production"
-**Bad**: "Sad song"
-
-### Key Principles
-
-1. **Specificity over vagueness** — describe instruments, mood, production style
-2. **Avoid contradictions** — don't request "classical strings" and "hardcore metal" simultaneously
-3. **Repetition reinforces priority** — repeat important elements for emphasis
-4. **Sparse captions = more creative freedom** — detailed captions constrain the model
-5. **Use metadata params for BPM/key** — don't write "120 BPM" in the caption, use `--bpm 120`
-
-### Lyrics Formatting
-
-**Structure tags** (use in lyrics, not caption):
-```
-[Intro]
-[Verse]
-[Chorus]
-[Bridge]
-[Outro]
-[Instrumental]
-[Guitar Solo]
-[Build]
-[Drop]
-[Breakdown]
-```
-
-**Vocal control** (prefix lines or sections):
-```
-[raspy vocal]
-[whispered]
-[falsetto]
-[powerful belting]
-[harmonies]
-[ad-lib]
-```
-
-**Energy indicators:**
-- UPPERCASE = high intensity ("WE RISE ABOVE")
-- Parentheses = background vocals ("We rise (together)")
-- Keep 6-10 syllables per line within sections for natural rhythm
-
-**Example — Tech Product Jingle:**
-```
-[Verse]
-Build it better, ship it faster
-Every feature tells a story
-
-[Chorus - anthemic]
-THIS IS YOUR PLATFORM
-Your vision, your stage
-Digital Samba, every page
-
-[Outro - fade]
-(Build it better...)
-```
-
-## Video Production Integration
-
-### Music for Scene Types
-
-| Scene | Preset | Duration | Notes |
-|-------|--------|----------|-------|
-| Title | `dramatic` or `ambient` | 3-5s | Short, mood-setting |
-| Problem | `tension` | 10-15s | Dark, unsettling |
-| Solution | `hopeful` | 10-15s | Relief, optimism |
-| Demo | `lofi` or `corporate-bg` | 30-120s | Non-distracting, matches demo length |
-| Stats | `upbeat-tech` | 8-12s | Building credibility |
-| CTA | `cta` | 5-10s | Maximum energy, punchy |
-| Credits | `ambient` | 5-10s | Gentle fade-out |
-
-### Timing Workflow
-
-1. Plan scene durations first (from voiceover script)
-2. Generate music to match: `--duration <scene_seconds>`
-3. Music duration is precise (within 0.1s of requested)
-4. For background music spanning multiple scenes: generate one long track
-
-### Combining with Voiceover
-
-Background music should be mixed at 10-20% volume in Remotion:
-```tsx
-<Audio src={staticFile('voiceover.mp3')} volume={1} />
-<Audio src={staticFile('bg-music.mp3')} volume={0.15} />
-```
-
-For music under narration: use instrumental presets (`corporate-bg`, `ambient`, `lofi`).
-For music-forward scenes (title, CTA): can use higher volume or vocal tracks.
-
-### Brand Consistency
-
-Use `--brand <name>` to load hints from `brands/<name>/brand.json`.
-Use `--cover --reference brand_theme.mp3` to create variations of a brand's sonic identity.
-For consistent sound across a project: fix the seed (`--seed 42`) and vary only duration/prompt.
-
-## Technical Details
-
-- **Output**: 48kHz MP3/WAV/FLAC
-- **Duration range**: 10-600 seconds
-- **BPM range**: 30-300
-- **Inference**: ~2-3s on GPU (turbo, 8 steps), ~40-60s on Mac MPS
-- **Turbo model**: 8 steps, no CFG needed, fast and good quality
-- **Shift parameter**: 3.0 recommended for turbo (improves quality)
-
-### When NOT to use ACE-Step
-- **Voice cloning** — use Qwen3-TTS or ElevenLabs instead
-- **Sound effects** — use ElevenLabs SFX (`tools/sfx.py`)
-- **Speech/narration** — use voiceover tools, not music gen
-- **Stem extraction from video** — extract audio first with FFmpeg, then use `--extract`
+- [ ] `ace_step_music` is registry-visible and available
+- [ ] `ACESTEP_API_URL` and `ACESTEP_API_KEY` are configured without being printed
+- [ ] `ffprobe` is executable
+- [ ] Prompt, duration, and explicit `.mp3` output pass validation
+- [ ] `force_instrumental=true` for narrated background music
+- [ ] Result reports provider `ace_step`, cost `$0`, and the exact artifact path
+- [ ] MP3 decoder validation succeeds
+- [ ] Human listening review passes
+- [ ] No automatic paid fallback occurred
