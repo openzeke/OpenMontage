@@ -28,6 +28,7 @@ class HeyGenVideo(BaseTool):
     tier = ToolTier.GENERATE
     capability = "video_generation"
     provider = "heygen"
+    catalog_visible = False
     stability = ToolStability.EXPERIMENTAL
     execution_mode = ExecutionMode.SYNC
     determinism = Determinism.STOCHASTIC

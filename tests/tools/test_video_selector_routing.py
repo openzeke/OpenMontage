@@ -538,6 +538,37 @@ def test_all_generic_selector_metadata_excludes_non_substitutable_heygen(monkeyp
     assert all(item["provider"] != "heygen" for item in ranked.data["rankings"])
 
 
+def test_generic_registry_surfaces_exclude_explicit_only_heygen():
+    from tools.tool_registry import ToolRegistry
+
+    registry = ToolRegistry()
+    tool = HeyGenVideo()
+    registry.register(tool)
+    registry._discovered_packages.add("tools")
+
+    assert registry.get("heygen_video") is tool
+    assert registry.list_all() == []
+    assert registry.list_all(include_explicit_only=True) == ["heygen_video"]
+    assert registry.get_by_tier(tool.tier) == []
+    assert registry.get_by_capability("video_generation") == []
+    assert registry.get_by_capability(
+        "video_generation", include_explicit_only=True
+    ) == [tool]
+    assert registry.get_by_stability(tool.stability) == []
+    assert registry.find_by_capability(tool.capabilities[0]) == []
+    assert registry.get_available() == []
+    assert registry.get_unavailable() == []
+    assert "heygen_video" not in registry.network_required_tools()
+    generic = {
+        "support_envelope": registry.support_envelope(),
+        "capability_catalog": registry.capability_catalog(),
+        "provider_catalog": registry.provider_catalog(),
+        "provider_menu": registry.provider_menu(),
+        "provider_menu_summary": registry.provider_menu_summary(),
+    }
+    assert "heygen" not in repr(generic).lower()
+
+
 def test_incomplete_explicit_heygen_request_fails_without_substitution(
     monkeypatch, rankings, tmp_path
 ):

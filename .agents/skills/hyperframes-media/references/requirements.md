@@ -2,9 +2,9 @@
 
 | Provider | Configuration | Local dependencies |
 | --- | --- | --- |
-| ElevenLabs TTS | `ELEVENLABS_API_KEY` | `ffmpeg` for WAV output |
+| ElevenLabs TTS | `ELEVENLABS_API_KEY` plus explicit paid-call approval | `ffmpeg` for WAV output |
 | Kokoro TTS | none | `kokoro-onnx`, `soundfile`, and `espeak-ng` for non-English text |
-| Lyria BGM | `GEMINI_API_KEY` or `GOOGLE_API_KEY` | `google-genai` |
+| Lyria BGM | `GEMINI_API_KEY` or `GOOGLE_API_KEY` plus explicit paid-call approval | `google-genai` |
 | MusicGen BGM | none | `transformers`, `torch`, `soundfile`, `numpy` |
 | Whisper transcription | none | bundled/cached Whisper model |
 

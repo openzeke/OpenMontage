@@ -65,28 +65,15 @@ After the provider is selected, audition at least 2 voices with the first senten
 
 **ElevenLabs:**
 
-- If the ElevenLabs MCP is available: use `mcp__elevenlabs__search_voices` to browse, `mcp__elevenlabs__text_to_speech` to generate.
-- If no MCP: call the REST API directly:
+- Obtain explicit paid-call approval, set `paid_call_approved: true` in the
+  shared engine request, and select `provider: elevenlabs` with the chosen voice.
+- Use the shared `/hyperframes-media` engine only. Do not call provider MCP or
+  REST surfaces directly.
+- Transcribe separately after generation to obtain word timestamps.
 
-  ```bash
-  # List voices
-  curl -s "https://api.elevenlabs.io/v1/voices" \
-    -H "xi-api-key: $ELEVENLABS_API_KEY" | jq '.voices[:5] | .[].name'
-
-  # Generate speech (replace VOICE_ID with chosen voice)
-  curl -s -X POST "https://api.elevenlabs.io/v1/text-to-speech/VOICE_ID" \
-    -H "xi-api-key: $ELEVENLABS_API_KEY" \
-    -H "Content-Type: application/json" \
-    -d '{"text":"First sentence of your script","model_id":"eleven_multilingual_v2"}' \
-    --output narration.mp3
-  ```
-
-- Does not return word timestamps — transcribe separately after generating.
-
-**HeyGen TTS is unavailable in this pipeline.** OpenMontage has no governed
-HeyGen TTS adapter. Do not call its API or MCP tools directly. Use an active
-governed TTS provider or local Kokoro instead; if the user explicitly requested
-HeyGen, report the capability gap rather than substituting silently.
+**The retired avatar provider's audio route is unavailable in this pipeline.**
+Use approved ElevenLabs or local Kokoro; report the capability gap rather than
+substituting silently.
 
 **Kokoro (free, local):**
 
@@ -180,7 +167,7 @@ After the narration is generated and transcribed, ask the user:
 > - **Yes** — per-word captions synced to the narration. Great for social media (most viewers watch on mute) and accessibility.
 > - **No** — narration audio only, no text overlay.
 
-If yes, captions are built as a separate composition (`compositions/captions.html`) in Step 5. The `transcript.json` drives the timing — each word appears/highlights as it's spoken. Read [the captions reference](../../hyperframes/references/captions.md) for styling options (scale-pop, typewriter, fade+slide, etc.) and positioning rules.
+If yes, captions are built as a separate composition (`compositions/captions.html`) in Step 5. The `transcript.json` drives the timing — each word appears/highlights as it's spoken. Read [the captions reference](../../hyperframes-media/references/captions/authoring.md) for styling options and positioning rules.
 
 ## Save timing data for Step 5
 

@@ -1,20 +1,14 @@
-// bgm.mjs — background music for the media audio engine. Two routes, gated the
-// same way as TTS/SFX:
+// bgm.mjs — background music for the media audio engine.
 //
-//   retrieve (default when HeyGen is configured) — search HeyGen's music library
-//        by mood, download the top track. Synchronous. assets/bgm/track.mp3.
-//   generate (the alternative; the automatic choice when HeyGen is absent) —
-//        Lyria (cloud, $GEMINI_API_KEY/$GOOGLE_API_KEY + google-genai) preferred,
-//        else local MusicGen (facebook/musicgen-small via transformers). Spawned
-//        DETACHED so the engine can return while audio renders; the caller marks
-//        bgm_pending and runs wait-bgm.mjs before assembling. assets/bgm/track.wav.
+// Local MusicGen is the default. Lyria is eligible only when the caller explicitly
+// approves a paid call and its credential/recipe are present. Generation is
+// detached; callers run wait-bgm.mjs before assembly.
 //
 // Missing/failed BGM never blocks a render.
 
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, openSync, closeSync } from "node:fs";
 import { join } from "node:path";
-import { downloadTo, searchSounds } from "./heygen.mjs";
 
 const r3 = (x) => Number(x.toFixed(3));
 const lyriaKey = () => process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || "";
@@ -30,23 +24,6 @@ function pyOk(probe) {
 }
 function pipInstall(deps) {
   return spawnSync("pip", ["install", "-q", ...deps], { stdio: "ignore" }).status === 0;
-}
-
-// ── retrieval (HeyGen music library) ──────────────────────────────────────────
-export async function retrieveBgm({ query, headers, hyperframesDir, hasVoice }) {
-  const q = query || "calm cinematic underscore";
-  const results = await searchSounds(q, "music", headers, { limit: 5 });
-  if (!results.length) return null;
-  const top = results[0];
-  const rel = "assets/bgm/track.mp3";
-  await downloadTo(top.audio_url, join(hyperframesDir, rel));
-  return {
-    path: rel,
-    volume: hasVoice ? 0.8 : 0.9,
-    query: q,
-    mode: "retrieve",
-    duration_s: typeof top.duration === "number" ? r3(top.duration) : null,
-  };
 }
 
 // ── mood inference (for the generate path's prompt) ──────────────────────────
@@ -101,6 +78,7 @@ export function generateBgmDetached({
   lyriaRecipe,
   seedSeconds = 28,
   hasVoice,
+  paidCallApproved = false,
 }) {
   const rel = "assets/bgm/track.wav";
   const abs = join(hyperframesDir, rel);
@@ -109,7 +87,8 @@ export function generateBgmDetached({
   const targetS = Math.max(1, durationS);
   const baseMeta = { path: rel, mode: null, volume: hasVoice ? 0.8 : 0.9, pending: true };
 
-  const lyriaConfigured = !!lyriaKey() && !!lyriaRecipe && existsSync(lyriaRecipe);
+  const lyriaAvailable = !!lyriaKey() && !!lyriaRecipe && existsSync(lyriaRecipe);
+  const lyriaConfigured = paidCallApproved && lyriaAvailable;
 
   // Make a backend runnable: prefer Lyria when configured (install google-genai
   // on demand), else ensure local MusicGen deps. Installs are synchronous here —
@@ -122,7 +101,16 @@ export function generateBgmDetached({
   if (useLyria) {
     const proc = spawn(
       "python3",
-      [lyriaRecipe, "--output", abs, "--duration", String(targetS), "--prompt", prompt],
+      [
+        lyriaRecipe,
+        "--paid-call-approved",
+        "--output",
+        abs,
+        "--duration",
+        String(targetS),
+        "--prompt",
+        prompt,
+      ],
       { detached: true, stdio: ["ignore", fd, fd] },
     );
     proc.unref();
@@ -159,9 +147,11 @@ export function generateBgmDetached({
   closeSync(fd);
   return {
     disabled: true,
-    reason: lyriaConfigured
+    reason: lyriaAvailable && !paidCallApproved
+      ? `Lyria requires paid_call_approved=true, and local MusicGen is unavailable (pip install ${BGM_PY_DEPS.join(" ")})`
+      : lyriaConfigured
       ? `Lyria configured but google-genai uninstallable, and local MusicGen unavailable (pip install ${BGM_PY_DEPS.join(" ")})`
-      : `no Lyria key/recipe and local MusicGen deps unavailable (pip install ${BGM_PY_DEPS.join(" ")})`,
+      : `local MusicGen deps unavailable (pip install ${BGM_PY_DEPS.join(" ")})`,
   };
 }
 

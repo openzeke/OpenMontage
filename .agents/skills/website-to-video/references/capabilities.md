@@ -86,7 +86,7 @@ The runtime registers these adapters in order; each implements `discover()` / `s
 ### GSAP plugins (documented patterns)
 
 - **TextPlugin** — text mutation in `tl.call` (skills/gsap/references/effects.md)
-- **MotionPathPlugin** — curve-constrained tweens (skills/hyperframes/references/techniques.md)
+- **MotionPathPlugin** — curve-constrained tweens (skills/hyperframes-creative/references/composition-patterns.md)
 - **CustomEase** — bezier eases imported from Remotion-style timing
 - **ScrollTrigger / Flip / SplitText / Draggable / Inertia / Observer / ScrambleText / CustomWiggle / CustomBounce / ScrollSmoother / GSDevTools** — work natively if loaded and tweens are on the registered paused timeline, but no special HyperFrames adapter
 - Producer injects ScrollTrigger CDN automatically when needed (packages/producer/src/services/htmlCompiler.ts)
@@ -142,7 +142,7 @@ You can also **write custom GLSL shaders from scratch** — any fragment shader 
 
 ## 4. CSS scene transitions (30+ named patterns)
 
-Documented in skills/hyperframes/references/transitions/ across 14 category files. All GSAP-driven, none mixable with shader transitions in same composition.
+Use `skills/hyperframes-creative/references/motion-principles.md` for transition and choreography guidance. All are GSAP-driven and none mix with shader transitions in the same composition.
 
 ### By category
 
@@ -287,7 +287,7 @@ EQ bars, spectrum UI, generic waveforms, note clip-art, generic particles, rainb
 
 ## 8. HTML-in-canvas
 
-Documented in skills/hyperframes/references/html-in-canvas-patterns.md (504 lines).
+Use `skills/hyperframes-creative/references/composition-patterns.md` for implementation structure.
 
 ### Capability
 
@@ -335,7 +335,7 @@ window.addEventListener("hf-seek", (e) => {
 
 ## 10. SVG / canvas / variable fonts (other authored techniques)
 
-(From skills/hyperframes/references/techniques.md)
+(See skills/hyperframes-creative/references/composition-patterns.md.)
 
 | Technique                | Mechanism                                                                            |
 | ------------------------ | ------------------------------------------------------------------------------------ |
@@ -684,23 +684,12 @@ Control bridge actions: play, pause, seek, set-muted, set-playback-rate, enable-
 
 ---
 
-## 23. References inventory (skills/hyperframes/references/)
+## 23. Split HyperFrames references
 
-16 reference docs covering:
-
-- text-effects.md — 24 named text animation effects (per-character, per-word, per-line, whole) — vocabulary reference for the separate `pixel-point/animate-text` skill (load it via `npx skills add pixel-point/animate-text` or `/animate-text`). Specs live in that upstream skill, not in this repo.
-- transitions.md + transitions/catalog.md + 14 category subfiles
-- css-patterns.md (marker patterns)
-- dynamic-techniques.md (caption animation)
-- motion-principles.md (easing as emotion, choreography)
-- typography.md (banned-font list, pairing rules, variable fonts)
-- narration.md (script + VO pacing)
-- captions.md (caption authoring contract)
-- audio-reactive.md (band mappings + extraction)
-- transcript-guide.md (whisper, Groq, OpenAI workflows)
-- techniques.md (the big technique catalog — SVG, canvas 2D, 3D, kinetic, lottie, variable fonts, MotionPath, audio-reactive)
-- beat-direction.md, design-picker.md, prompt-expansion.md, video-composition.md
-- visual-styles.md (8 named visual styles: Swiss Pulse, Velvet Standard, Deconstructed, Maximalist Type, Data Drift, Soft Signal, Folk Frequency, Shadow Cut — available via the `visual-style` skill)
+Use `skills/hyperframes-creative/references/` for composition patterns,
+typography, motion principles, beat direction, audio-reactive design, and visual
+styles. Use `skills/hyperframes-media/references/` for narration, captions,
+transcription, and audio-provider policy.
 
 ---
 

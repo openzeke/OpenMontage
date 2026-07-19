@@ -1,6 +1,6 @@
 ---
 name: hyperframes-media
-description: Audio and media assets for HyperFrames compositions through one shared engine: ElevenLabs or local Kokoro TTS, local Lyria/MusicGen BGM, bundled SFX, Whisper transcription, background removal, and captions. HeyGen audio routes are disabled.
+description: Audio and media assets for HyperFrames compositions through one shared engine: approved ElevenLabs or local Kokoro TTS, approved Lyria or local MusicGen BGM, bundled SFX, Whisper transcription, background removal, and captions. HeyGen audio routes are disabled.
 ---
 
 # HyperFrames Media
@@ -20,7 +20,7 @@ node <MEDIA_DIR>/scripts/audio.mjs \
   --out ./audio_meta.json
 ```
 
-- Request: `{ provider?, lang?, speed?, lines: [{ id, text, sfx?: [names] }], bgm: { mode?, prompt? } }`
+- Request: `{ provider?, paid_call_approved?, voice?, lang?, speed?, lines: [{ id, text, sfx?: [names] }], bgm: { mode?, prompt? } }`
 - Receipt: `{ tts_provider, voice_id, bgm, bgm_pending, voices, sfx, total_duration_s }`
 - `--only tts,bgm,sfx` runs a subset and merges it into an existing receipt.
 - BGM generation is detached; run `scripts/wait-bgm.mjs` before assembly.
@@ -30,7 +30,7 @@ node <MEDIA_DIR>/scripts/audio.mjs \
 | Capability | Active route |
 | --- | --- |
 | TTS | ElevenLabs after explicit paid-call approval, otherwise local Kokoro |
-| BGM | Lyria when explicitly configured, otherwise local MusicGen |
+| BGM | Lyria after explicit paid-call approval, otherwise local MusicGen |
 | SFX | bundled 21-file library under `assets/sfx/` |
 
 HeyGen TTS and audio-library retrieval are unavailable. Do not authenticate to
