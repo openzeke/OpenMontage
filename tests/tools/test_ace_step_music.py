@@ -838,7 +838,7 @@ def test_music_selector_schema_describes_provider_specific_duration_contracts():
 
 
 def test_provider_skill_links_are_semantically_scoped():
-    assert GoogleMusic.agent_skills == []
+    assert GoogleMusic.agent_skills == ["lyria"]
     assert FreesoundMusic.agent_skills == []
     assert PixabayMusic.agent_skills == []
     assert ElevenLabsMusic.agent_skills == ["music", "elevenlabs"]
