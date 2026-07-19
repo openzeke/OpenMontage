@@ -24,6 +24,7 @@ from typing import Any
 import pytest
 
 from tools.base_tool import ToolResult, ToolStatus
+from tools.video.heygen_video import HeyGenVideo
 from tools.video.muapi_video import MuAPIVideo
 from tools.video.video_selector import VideoSelector
 
@@ -94,6 +95,17 @@ class _ScoreStub:
 
     def to_dict(self) -> dict[str, Any]:
         return {"tool_name": self.tool_name, "provider": self.provider, "weighted_score": self.weighted_score}
+
+
+def _complete_heygen_request(tmp_path) -> dict[str, Any]:
+    return {
+        "preferred_provider": "heygen",
+        "script": "Hello",
+        "avatar_id": "avatar-123",
+        "output_path": str(tmp_path / "out.mp4"),
+        "paid_call_approved": True,
+        "unmetered_cost_acknowledged": True,
+    }
 
 
 @pytest.fixture()
@@ -459,3 +471,148 @@ def test_explicit_muapi_request_fails_without_substitution(
     assert result.error is not None
     assert "no substitute" in result.error.lower()
     assert other_called is False
+
+
+def test_selector_requires_complete_explicit_heygen_request(monkeypatch, tmp_path):
+    heygen = HeyGenVideo()
+    monkeypatch.setattr(heygen, "get_status", lambda: ToolStatus.AVAILABLE)
+    selector = VideoSelector()
+
+    assert "heygen" in selector.NON_SUBSTITUTABLE_PROVIDERS
+    assert heygen.supports["text_to_video"] is False
+    assert heygen.supports["image_to_video"] is False
+    assert selector._tool_selectable(heygen, {"prompt": "generic cinematic video"}) is False
+    assert selector._tool_selectable(
+        heygen,
+        {"preferred_provider": "heygen", "script": "Hello"},
+    ) is False
+    assert selector._tool_selectable(heygen, _complete_heygen_request(tmp_path)) is True
+
+
+def test_generic_fallback_metadata_excludes_non_substitutable_heygen(monkeypatch):
+    heygen = HeyGenVideo()
+    other = _StubTool("other_video", "other")
+    selector = VideoSelector()
+    selector._providers = lambda: [heygen, other]  # type: ignore[assignment]
+
+    generic: dict[str, object] = {
+        "operation": "text_to_video",
+        "prompt": "generic video",
+    }
+    motion: dict[str, object] = {"operation": "reference_to_video"}
+    assert "heygen_video" not in selector.fallback_tools
+    assert "heygen_video" not in selector.fallback_tools_for(generic)
+    assert "other_video" in selector.fallback_tools
+    assert "other_video" in selector.fallback_tools_for(motion)
+
+
+def test_all_generic_selector_metadata_excludes_non_substitutable_heygen(monkeypatch):
+    heygen = HeyGenVideo()
+    other = _StubTool("other_video", "other")
+    monkeypatch.setattr(heygen, "get_status", lambda: ToolStatus.AVAILABLE)
+    other.execute = lambda inputs: ToolResult(success=True, data={})  # type: ignore[attr-defined]
+
+    table = [
+        _ScoreStub("other_video", "other", 0.99),
+        _ScoreStub("heygen_video", "heygen", 0.10),
+    ]
+
+    def fake_rank(candidates, task_context):  # noqa: ANN001
+        allowed = {tool.name for tool in candidates}
+        return [score for score in table if score.tool_name in allowed]
+
+    monkeypatch.setattr("lib.scoring.rank_providers", fake_rank)
+    selector = VideoSelector()
+    selector._providers = lambda: [other, heygen]  # type: ignore[assignment]
+    generic: dict[str, object] = {
+        "operation": "text_to_video",
+        "prompt": "generic cinematic video",
+    }
+
+    generated = selector.execute(generic)
+    ranked = selector.execute({**generic, "operation": "rank"})
+
+    assert generated.success is True
+    assert "heygen_video" not in generated.data["alternatives_considered"]
+    assert "heygen" not in selector.provider_matrix
+    assert all(item["provider"] != "heygen" for item in ranked.data["rankings"])
+
+
+def test_incomplete_explicit_heygen_request_fails_without_substitution(
+    monkeypatch, rankings, tmp_path
+):
+    heygen = HeyGenVideo()
+    other = _StubTool("other_video", "other")
+    other_called = False
+    monkeypatch.setattr(heygen, "get_status", lambda: ToolStatus.AVAILABLE)
+
+    def execute_other(inputs):
+        nonlocal other_called
+        other_called = True
+        return ToolResult(success=True, data={})
+
+    other.execute = execute_other  # type: ignore[attr-defined]
+    rankings.extend(
+        [
+            _ScoreStub("other_video", "other", 0.99),
+            _ScoreStub("heygen_video", "heygen", 0.10),
+        ]
+    )
+    selector = VideoSelector()
+    selector._providers = lambda: [other, heygen]  # type: ignore[assignment]
+    request = _complete_heygen_request(tmp_path)
+    request.pop("unmetered_cost_acknowledged")
+
+    result = selector.execute(request)
+
+    assert result.success is False
+    assert result.error is not None
+    assert "no substitute" in result.error.lower()
+    assert other_called is False
+
+
+def test_successful_explicit_heygen_selection_advertises_no_fallback(
+    monkeypatch, rankings, tmp_path
+):
+    heygen = HeyGenVideo()
+    other = _StubTool("other_video", "other")
+    monkeypatch.setattr(heygen, "get_status", lambda: ToolStatus.AVAILABLE)
+    monkeypatch.setattr(
+        heygen,
+        "execute",
+        lambda inputs: ToolResult(success=True, data={"provider": "heygen"}),
+    )
+    rankings.extend(
+        [
+            _ScoreStub("other_video", "other", 0.99),
+            _ScoreStub("heygen_video", "heygen", 0.10),
+        ]
+    )
+    selector = VideoSelector()
+    selector._providers = lambda: [other, heygen]  # type: ignore[assignment]
+
+    result = selector.execute(_complete_heygen_request(tmp_path))
+
+    assert result.success is True
+    assert result.data["selected_provider"] == "heygen"
+    assert result.data["fallback_tools"] == []
+    assert result.data["alternatives_considered"] == []
+
+
+def test_complete_explicit_heygen_request_uses_real_scorer(monkeypatch, tmp_path):
+    heygen = HeyGenVideo()
+    monkeypatch.setattr(heygen, "get_status", lambda: ToolStatus.AVAILABLE)
+    monkeypatch.setattr(
+        heygen,
+        "execute",
+        lambda inputs: ToolResult(success=True, data={"provider": "heygen"}),
+    )
+    selector = VideoSelector()
+    selector._providers = lambda: [heygen]  # type: ignore[assignment]
+
+    request = _complete_heygen_request(tmp_path)
+    result = selector.execute(request)
+
+    assert result.success is True
+    assert result.data["selected_provider"] == "heygen"
+    assert selector.estimate_cost(request) is None

@@ -9,7 +9,7 @@ Scores are normalized 0-1. Higher is better.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, asdict, field
+from dataclasses import asdict, dataclass
 import re
 from typing import Any
 
@@ -257,10 +257,13 @@ def _compute_control(supports: dict[str, Any]) -> float:
 
 
 def _compute_cost_efficiency(
-    estimated_cost: float,
+    estimated_cost: float | None,
     budget_remaining: float | None,
 ) -> float:
     """Score cost efficiency. Free is 1.0, over-budget is 0.0."""
+    if estimated_cost is None:
+        # Unknown/unmetered cost is neither free nor automatically disqualifying.
+        return 0.3
     if estimated_cost <= 0:
         return 1.0
     if budget_remaining is not None and budget_remaining <= 0:

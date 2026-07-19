@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import math
 import os
 import shutil
 import time
@@ -42,13 +41,13 @@ class HeyGenVideo(BaseTool):
     )
     fallback = None
     fallback_tools = []
-    agent_skills = ["ai-video-gen", "create-video"]
+    agent_skills = ["heygen-avatar-v3"]
 
     capabilities = ["avatar_video", "image_avatar_video"]
     supports = {
         "reference_image": True,
-        "text_to_video": True,
-        "image_to_video": True,
+        "text_to_video": False,
+        "image_to_video": False,
         "offline": False,
         "native_audio": False,
         "cloud_generation": True,
@@ -68,7 +67,7 @@ class HeyGenVideo(BaseTool):
 
     input_schema = {
         "type": "object",
-        "required": ["paid_call_approved", "expected_cost_usd"],
+        "required": ["output_path", "paid_call_approved", "unmetered_cost_acknowledged"],
         "properties": {
             "script": {"type": "string"},
             "audio_url": {"type": "string"},
@@ -86,10 +85,12 @@ class HeyGenVideo(BaseTool):
                 "type": "boolean",
                 "description": "Must be true before the paid HeyGen request is submitted.",
             },
-            "expected_cost_usd": {
-                "type": "number",
-                "exclusiveMinimum": 0,
-                "description": "Explicit authorization ceiling; never reported as actual provider spend.",
+            "unmetered_cost_acknowledged": {
+                "type": "boolean",
+                "description": (
+                    "Must be true to acknowledge that OpenMontage cannot estimate, cap, "
+                    "or reconcile this provider charge."
+                ),
             },
             "aspect_ratio": {
                 "type": "string",
@@ -113,12 +114,55 @@ class HeyGenVideo(BaseTool):
             else ToolStatus.UNAVAILABLE
         )
 
-    def estimate_cost(self, inputs: dict[str, Any]) -> float:
-        value = inputs.get("expected_cost_usd")
-        if isinstance(value, bool) or not isinstance(value, (int, float)):
-            return 0.0
-        estimate = float(value)
-        return estimate if math.isfinite(estimate) and estimate > 0 else 0.0
+    def is_selectable(self, inputs: dict[str, object]) -> bool:
+        """Require an explicit, complete HeyGen request before selector routing."""
+        if inputs.get("preferred_provider") != "heygen":
+            return False
+        if inputs.get("paid_call_approved") is not True:
+            return False
+        if inputs.get("unmetered_cost_acknowledged") is not True:
+            return False
+        if "expected_cost_usd" in inputs:
+            return False
+        output_path = inputs.get("output_path")
+        if not isinstance(output_path, str) or not output_path.strip():
+            return False
+
+        def supplied(key: str) -> bool:
+            value = inputs.get(key)
+            return isinstance(value, str) and bool(value.strip())
+
+        visual_keys = (
+            "avatar_id",
+            "reference_image_url",
+            "reference_image_path",
+            "image_asset_id",
+        )
+        audio_keys = ("script", "audio_url", "audio_asset_id")
+        if sum(supplied(key) for key in visual_keys) != 1:
+            return False
+        if sum(supplied(key) for key in audio_keys) != 1:
+            return False
+        if not supplied("avatar_id") and supplied("script") and not supplied("voice_id"):
+            return False
+        return True
+
+    def estimate_cost(self, inputs: dict[str, Any]) -> float | None:
+        return None
+
+    def dry_run(self, inputs: dict[str, Any]) -> dict[str, Any]:
+        result = super().dry_run(inputs)
+        result.update(
+            {
+                "paid_api": True,
+                "estimated_cost_usd": None,
+                "cost_estimate_confidence": "unknown",
+                "cost_estimate_basis": (
+                    "HeyGen does not report a pre-submit quote or actual charge to this adapter."
+                ),
+            }
+        )
+        return result
 
     def estimate_runtime(self, inputs: dict[str, Any]) -> float:
         return 120.0
@@ -126,15 +170,31 @@ class HeyGenVideo(BaseTool):
     def execute(self, inputs: dict[str, Any]) -> ToolResult:
         if inputs.get("paid_call_approved") is not True:
             return ToolResult(success=False, error="HeyGen generation requires paid_call_approved=true.")
-        if self.estimate_cost(inputs) <= 0:
-            return ToolResult(success=False, error="HeyGen generation requires a positive finite expected_cost_usd.")
+        if inputs.get("unmetered_cost_acknowledged") is not True:
+            return ToolResult(
+                success=False,
+                error="HeyGen generation requires unmetered_cost_acknowledged=true.",
+            )
         if self.get_status() != ToolStatus.AVAILABLE:
             return ToolResult(success=False, error="HeyGen video generation is unavailable. " + self.install_instructions)
         start = time.time()
         try:
             result = generate_heygen_video(inputs)
-        except Exception as exc:
-            return ToolResult(success=False, error=f"HeyGen video generation failed: {exc}")
+        except Exception:
+            return ToolResult(
+                success=False,
+                error="HeyGen video generation failed without a provider-safe result.",
+                data={
+                    "provider": "heygen",
+                    "submission_state": "unknown",
+                    "job_state": "unknown",
+                    "retry_safe": False,
+                    "cost_reported": False,
+                    "actual_cost_usd": None,
+                    "billing_state": "unknown",
+                },
+                cost_usd=None,
+            )
         result.duration_seconds = round(time.time() - start, 2)
         return result
 

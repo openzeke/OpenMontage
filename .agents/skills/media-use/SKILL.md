@@ -1,6 +1,6 @@
 ---
 name: media-use
-description: Agent Media OS — resolve any media need (BGM, SFX, image, icon) into a frozen local file + ledger record. One verb (`resolve`) handles the full cascade — project cache, global cache, HeyGen catalog search, freeze, register. Keeps search noise on disk, hands the agent a path. Use when a composition needs background music, sound effects, images, or icons.
+description: Agent Media OS — resolve BGM, SFX, images, and icons from project assets, bundled media, and local caches into a frozen local file plus ledger record.
 ---
 
 # media-use
@@ -9,7 +9,7 @@ Resolve media needs into frozen local files. One verb, four types, zero context 
 
 ## When to use
 
-Call `resolve` whenever a composition needs media — background music, sound effects, images, or icons. media-use searches the HeyGen catalog, downloads the best match, freezes it locally, and registers it in a manifest. The agent gets back one line; all search noise stays on disk.
+Call `resolve` whenever a composition needs media already available in project assets, the bundled SFX library, or local caches. The agent gets back one line; inventory detail stays on disk.
 
 ## Resolve
 
@@ -21,12 +21,12 @@ Returns one line: `resolved <id> → <path> (<type>, <metadata>)`
 
 ### Types
 
-| Type    | What it finds       | Provider                                 |
-| ------- | ------------------- | ---------------------------------------- |
-| `bgm`   | Background music    | HeyGen audio catalog (10k+ tracks)       |
-| `sfx`   | Sound effects       | Bundled 19-file library + HeyGen catalog |
-| `image` | Photos, backgrounds | HeyGen asset search (75k+ vectors)       |
-| `icon`  | Icons, logos        | HeyGen asset search (type=icon)          |
+| Type    | What it finds       | Source                                  |
+| ------- | ------------------- | --------------------------------------- |
+| `bgm`   | Background music    | Project assets and local caches         |
+| `sfx`   | Sound effects       | Bundled 19-file library and local caches |
+| `image` | Photos, backgrounds | Project assets and local caches         |
+| `icon`  | Icons, logos        | Project assets and local caches         |
 
 ### Examples
 
@@ -64,8 +64,11 @@ node <SKILL_DIR>/scripts/resolve.mjs --type icon --intent "rocket" --project .
 1. Check project `.media/manifest.jsonl` for exact-prompt match
 2. Scan existing `assets/` directory for unregistered files matching the need
 3. Check global cache `~/.media/` for reusable asset
-4. Search via provider (HeyGen audio catalog, HeyGen asset search)
-5. Freeze file to `.media/<type>/`, register in manifest, regenerate `index.md`
+4. Resolve from the bundled SFX library when applicable
+5. Freeze the file to `.media/<type>/`, register it, and regenerate `index.md`
+
+If none of those sources contains a match, `resolve` reports no provider result.
+Remote HeyGen catalog search is disabled until OpenMontage has a governed adapter.
 
 The agent gets back **one line**. Candidates, scores, provenance stay on disk.
 
@@ -108,17 +111,6 @@ Assets are cached automatically on resolve. Subsequent resolves for the same pro
 
 ## CLI tools used
 
-| Tool      | Purpose                                    | Required?     |
-| --------- | ------------------------------------------ | ------------- |
-| `ffprobe` | Probe duration, dimensions, codec on adopt | Yes           |
-| `heygen`  | Audio catalog, asset search                | For providers |
-
-Install the `heygen` CLI (single static binary, no runtime) and authenticate:
-
-```bash
-curl -fsSL https://static.heygen.ai/cli/install.sh | bash   # installs latest to ~/.local/bin
-heygen update                                               # if already installed: needs >= v0.1.6
-export HEYGEN_API_KEY=<your-key>                            # or: heygen auth login --key <key>
-```
-
-Requires **heygen >= v0.1.6** — the providers tag requests with the allowlisted `--headers 'X-HeyGen-Client-Source: media-use'` flag, added in v0.1.6. `asset search` is a pre-launch command hidden from `heygen --help`, but it runs. Without a `heygen` on PATH (or a valid key) the providers print a one-line diagnostic to stderr and resolve falls through to "no provider could resolve".
+| Tool      | Purpose                                    | Required? |
+| --------- | ------------------------------------------ | --------- |
+| `ffprobe` | Probe duration, dimensions, codec on adopt | Yes       |

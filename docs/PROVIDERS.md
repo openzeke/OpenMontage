@@ -19,10 +19,10 @@ Everything you need to know about every provider in OpenMontage — setup instru
   disabled, waits are capped at 600 seconds, and downloads must pass `ffprobe`
   before atomic publication.
 - **HeyGen and ElevenLabs:** retain the existing `heygen_video`,
-  `elevenlabs_tts`, explicit paid-music, and sound-effect paths. Both credentials are
-  fetched by exact key from the scoped `/shared/media` Infisical folder and injected
-  only into the target process. Credentials must never be written into the repository
-  or bulk-dumped into an agent session.
+  `elevenlabs_tts`, explicit paid-music, and sound-effect paths. The OpenZeke runtime injects
+  the exact scoped credentials from Infisical `/shared/media` only into the target process;
+  OpenMontage does not implement secret retrieval. Credentials must never be written into
+  the repository or bulk-dumped into an agent session.
 
 ---
 
@@ -591,8 +591,8 @@ Google TTS offers 700+ voices across 50+ languages. Voice names follow the patte
 2. Navigate to the API section in settings
 3. Generate your API key
 4. Add API balance (prepaid, separate from web plan credits)
-5. Make `HEYGEN_API_KEY` available to the target process. OpenZeke stores it in
-   Infisical under `/shared/media` and retrieves that exact key at runtime.
+5. Make `HEYGEN_API_KEY` available to the target process. The OpenZeke runtime injects
+   that exact scoped value from Infisical `/shared/media`; this repository does not retrieve it.
 
 #### Required request contract
 
@@ -601,16 +601,17 @@ Google TTS offers 700+ voices across 50+ languages. Voice names follow the patte
 - Supply exactly one audio source: `script`, `audio_url`, or `audio_asset_id`.
 - Image-based scripted video also requires `voice_id`; avatar-based scripted
   video may use the avatar's default voice.
-- Every paid request requires `paid_call_approved=true` and a positive finite
-  `expected_cost_usd` authorization ceiling.
-- Automatic paid retries and provider substitution are disabled. The ceiling is
-  never recorded as actual spend when HeyGen does not report cost metadata.
+- Every paid request requires `paid_call_approved=true` and
+  `unmetered_cost_acknowledged=true`.
+- OpenMontage cannot quote, cap, or reconcile HeyGen charges through this adapter;
+  estimated and actual provider cost remain unknown rather than being recorded as zero.
+- Automatic paid retries and provider substitution are disabled.
 
 #### Pricing
 
 Pricing and included credits vary by account and engine. Review the current
-HeyGen dashboard before setting `expected_cost_usd`; do not rely on a hard-coded
-price table in this repository.
+HeyGen dashboard before setting `unmetered_cost_acknowledged=true`; do not rely
+on a hard-coded price table in this repository.
 
 ---
 
