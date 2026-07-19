@@ -4,11 +4,10 @@ from __future__ import annotations
 
 import base64
 import ipaddress
-import math
-import mimetypes
 import os
 import re
 import shutil
+import socket
 import subprocess
 import tempfile
 import time
@@ -17,6 +16,40 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from tools.base_tool import ToolResult, ToolStatus
+
+
+HEYGEN_MAX_DOWNLOAD_BYTES = 512 * 1024 * 1024
+HEYGEN_MAX_IMAGE_BYTES = 20 * 1024 * 1024
+HEYGEN_DOWNLOAD_HOST_SUFFIXES = (".heygen.ai",)
+HEYGEN_ID_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}")
+
+
+class _HeyGenJobStateError(RuntimeError):
+    def __init__(self, message: str, *, job_state: str, video_id: str) -> None:
+        super().__init__(message)
+        self.job_state = job_state
+        self.video_id = video_id
+
+
+def _heygen_failure(
+    error: str,
+    *,
+    submission_state: str,
+    job_state: str,
+    video_id: str | None = None,
+) -> ToolResult:
+    data: dict[str, Any] = {
+        "provider": "heygen",
+        "submission_state": submission_state,
+        "job_state": job_state,
+        "retry_safe": False,
+        "cost_reported": False,
+        "actual_cost_usd": None,
+        "billing_state": "unknown",
+    }
+    if video_id is not None:
+        data["video_id"] = video_id
+    return ToolResult(success=False, error=error, data=data, cost_usd=None)
 
 
 WAN_VARIANTS = {
@@ -379,28 +412,82 @@ def poll_heygen(video_id: str, api_key: str, timeout: int = 600) -> dict[str, An
     interval = 5.0
 
     while time.time() < deadline:
-        response = requests.get(url, headers=headers, timeout=30)
-        response.raise_for_status()
-        data = response.json().get("data", {})
+        try:
+            response = requests.get(
+                url,
+                headers=headers,
+                timeout=30,
+                allow_redirects=False,
+            )
+        except requests.RequestException as exc:
+            raise _HeyGenJobStateError(
+                "HeyGen status request failed; job state is unknown.",
+                job_state="unknown",
+                video_id=video_id,
+            ) from exc
+        if 300 <= response.status_code < 400:
+            raise _HeyGenJobStateError(
+                "HeyGen status request returned a redirect; job state is unknown.",
+                job_state="unknown",
+                video_id=video_id,
+            )
+        if response.status_code >= 400:
+            raise _HeyGenJobStateError(
+                "HeyGen status request failed; job state is unknown.",
+                job_state="unknown",
+                video_id=video_id,
+            )
+        try:
+            response.raise_for_status()
+            payload = response.json()
+            if not isinstance(payload, dict) or not isinstance(payload.get("data"), dict):
+                raise TypeError("invalid HeyGen status response shape")
+            data = payload["data"]
+        except (requests.RequestException, TypeError, ValueError) as exc:
+            raise _HeyGenJobStateError(
+                "HeyGen status response was invalid; job state is unknown.",
+                job_state="unknown",
+                video_id=video_id,
+            ) from exc
         status = data.get("status", "")
 
         if status == "completed":
             if data.get("video_url"):
                 return data
-            raise RuntimeError(f"HeyGen video {video_id} completed without a video_url")
+            raise _HeyGenJobStateError(
+                "HeyGen completed without a video_url.",
+                job_state="completed",
+                video_id=video_id,
+            )
 
         if status == "failed":
             failure_code = data.get("failure_code")
             if isinstance(failure_code, str) and re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", failure_code):
-                raise RuntimeError(f"HeyGen generation failed (code={failure_code}).")
-            raise RuntimeError("HeyGen generation failed.")
+                raise _HeyGenJobStateError(
+                    f"HeyGen generation failed (code={failure_code}).",
+                    job_state="failed",
+                    video_id=video_id,
+                )
+            raise _HeyGenJobStateError(
+                "HeyGen generation failed.",
+                job_state="failed",
+                video_id=video_id,
+            )
         if status not in {"pending", "processing"}:
-            raise RuntimeError("HeyGen returned an unsupported video status.")
+            raise _HeyGenJobStateError(
+                "HeyGen returned an unsupported video status; job state is unknown.",
+                job_state="unknown",
+                video_id=video_id,
+            )
 
         time.sleep(min(interval, max(0.0, deadline - time.time())))
         interval = min(interval * 1.2, 30.0)
 
-    raise TimeoutError(f"HeyGen video {video_id} timed out after {timeout}s")
+    raise _HeyGenJobStateError(
+        "HeyGen generation is still pending; resume polling with video_id.",
+        job_state="pending",
+        video_id=video_id,
+    )
 
 
 def _is_valid_video(path: Path) -> bool:
@@ -430,19 +517,45 @@ def _is_valid_video(path: Path) -> bool:
     return completed.returncode == 0 and "video" in completed.stdout.splitlines()
 
 
-def _is_safe_https_url(value: Any) -> bool:
+def _is_safe_https_url(
+    value: Any,
+    *,
+    allowed_host_suffixes: tuple[str, ...] | None = None,
+) -> bool:
     if not isinstance(value, str):
         return False
-    parsed = urlsplit(value)
-    if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
+    try:
+        parsed = urlsplit(value)
+        hostname_value = parsed.hostname
+        port_value = parsed.port
+    except ValueError:
         return False
-    hostname = parsed.hostname.lower()
+    if parsed.scheme != "https" or not hostname_value or parsed.username or parsed.password:
+        return False
+    if port_value is not None and not 1 <= port_value <= 65535:
+        return False
+    hostname = hostname_value.lower().rstrip(".")
+    if not hostname:
+        return False
     if hostname == "localhost" or hostname.endswith((".localhost", ".local")):
+        return False
+    if allowed_host_suffixes is not None and not any(
+        hostname == suffix.removeprefix(".") or hostname.endswith(suffix)
+        for suffix in allowed_host_suffixes
+    ):
         return False
     try:
         address = ipaddress.ip_address(hostname)
     except ValueError:
-        return True
+        # POSIX resolvers also accept legacy IPv4 spellings (127.1, one-part
+        # decimal, hex, and octal). Canonicalize numeric-looking hosts without
+        # performing DNS so those forms receive the same global-address check.
+        if not re.fullmatch(r"(?:0[xX][0-9A-Fa-f]+|[0-9.]+)", hostname):
+            return True
+        try:
+            address = ipaddress.ip_address(socket.inet_aton(hostname))
+        except OSError:
+            return False
     return address.is_global
 
 
@@ -486,28 +599,102 @@ def upload_image_fal(image_path: str) -> str:
 
 
 def generate_heygen_video(inputs: dict[str, Any]) -> ToolResult:
+    """Run the HeyGen operation behind a total, state-preserving boundary."""
+    state: dict[str, str | None] = {
+        "submission_state": "not_submitted",
+        "job_state": "not_created",
+        "video_id": None,
+    }
+    try:
+        return _generate_heygen_video(inputs, state)
+    except Exception:
+        submitted = state["submission_state"] != "not_submitted"
+        return _heygen_failure(
+            (
+                "HeyGen video generation failed after submission without a provider-safe result."
+                if submitted
+                else "HeyGen video generation failed without a provider-safe result."
+            ),
+            submission_state=str(state["submission_state"]),
+            job_state=str(state["job_state"]),
+            video_id=state["video_id"],
+        )
+
+
+def _generate_heygen_video(
+    inputs: dict[str, Any],
+    state: dict[str, str | None],
+) -> ToolResult:
     import requests
 
     if inputs.get("paid_call_approved") is not True:
         return ToolResult(success=False, error="HeyGen generation requires paid_call_approved=true.")
-    expected_cost = inputs.get("expected_cost_usd")
-    if (
-        isinstance(expected_cost, bool)
-        or not isinstance(expected_cost, (int, float))
-        or not math.isfinite(float(expected_cost))
-        or float(expected_cost) <= 0
+    if inputs.get("unmetered_cost_acknowledged") is not True:
+        return ToolResult(
+            success=False,
+            error="HeyGen generation requires unmetered_cost_acknowledged=true.",
+        )
+    if "expected_cost_usd" in inputs:
+        return ToolResult(
+            success=False,
+            error=(
+                "HeyGen does not accept expected_cost_usd because it cannot enforce a dollar ceiling; "
+                "use unmetered_cost_acknowledged=true."
+            ),
+        )
+
+    def clean_text(key: str, *, max_length: int = 2048) -> tuple[str | None, str | None]:
+        value = inputs.get(key)
+        if value is None:
+            return None, None
+        if not isinstance(value, str) or not value.strip():
+            if key == "script":
+                return None, "HeyGen script must contain non-whitespace text."
+            return None, f"HeyGen {key} is invalid."
+        cleaned = value.strip()
+        if len(cleaned) > max_length:
+            return None, f"HeyGen {key} is invalid."
+        return cleaned, None
+
+    cleaned: dict[str, str | None] = {}
+    for key, max_length in (
+        ("script", 20_000),
+        ("audio_url", 4096),
+        ("audio_asset_id", 128),
+        ("avatar_id", 128),
+        ("reference_image_url", 4096),
+        ("reference_image_path", 4096),
+        ("image_asset_id", 128),
+        ("voice_id", 128),
+        ("motion_prompt", 2048),
+        ("prompt", 2048),
+        ("title", 256),
+        ("resolution", 16),
+        ("aspect_ratio", 16),
     ):
-        return ToolResult(success=False, error="HeyGen generation requires a positive finite expected_cost_usd.")
-    expected_cost = float(expected_cost)
+        value, error = clean_text(key, max_length=max_length)
+        if error is not None:
+            return ToolResult(success=False, error=error)
+        cleaned[key] = value
 
-    api_key = os.environ.get("HEYGEN_API_KEY")
-    if not api_key:
-        return ToolResult(success=False, error="HEYGEN_API_KEY not set.")
+    avatar_id = cleaned["avatar_id"]
+    ref_url = cleaned["reference_image_url"]
+    ref_path = cleaned["reference_image_path"]
+    image_asset_id = cleaned["image_asset_id"]
+    for key, value in (
+        ("avatar_id", avatar_id),
+        ("image_asset_id", image_asset_id),
+        ("audio_asset_id", cleaned["audio_asset_id"]),
+        ("voice_id", cleaned["voice_id"]),
+    ):
+        if value is not None and HEYGEN_ID_PATTERN.fullmatch(value) is None:
+            return ToolResult(success=False, error=f"HeyGen {key} is invalid.")
+    if ref_url is not None and not _is_safe_https_url(ref_url):
+        return ToolResult(
+            success=False,
+            error="HeyGen reference_image_url must be a valid HTTPS URL.",
+        )
 
-    avatar_id = inputs.get("avatar_id")
-    ref_url = inputs.get("reference_image_url")
-    ref_path = inputs.get("reference_image_path")
-    image_asset_id = inputs.get("image_asset_id")
     visual_sources = [value for value in (avatar_id, ref_url, ref_path, image_asset_id) if value]
     if len(visual_sources) != 1:
         return ToolResult(
@@ -515,20 +702,58 @@ def generate_heygen_video(inputs: dict[str, Any]) -> ToolResult:
             error="HeyGen requires exactly one visual source: avatar_id, reference_image_url, reference_image_path, or image_asset_id.",
         )
 
-    script = inputs.get("script")
-    audio_url = inputs.get("audio_url")
-    audio_asset_id = inputs.get("audio_asset_id")
+    script = cleaned["script"]
+    audio_url = cleaned["audio_url"]
+    audio_asset_id = cleaned["audio_asset_id"]
+    if audio_url is not None and not _is_safe_https_url(audio_url):
+        return ToolResult(success=False, error="HeyGen audio_url must be a valid HTTPS URL.")
     audio_sources = [value for value in (script, audio_url, audio_asset_id) if value]
     if len(audio_sources) != 1:
         return ToolResult(
             success=False,
             error="HeyGen requires exactly one audio source: script, audio_url, or audio_asset_id.",
         )
-    if not avatar_id and script and not inputs.get("voice_id"):
+    if not avatar_id and script and not cleaned["voice_id"]:
         return ToolResult(success=False, error="HeyGen image videos require voice_id when script is used.")
 
-    motion_prompt = inputs.get("motion_prompt") or inputs.get("prompt")
-    aspect_ratio = inputs.get("aspect_ratio", "16:9")
+    aspect_ratio = cleaned["aspect_ratio"] or "16:9"
+    if aspect_ratio not in {"16:9", "9:16", "4:5", "5:4", "1:1", "auto"}:
+        return ToolResult(success=False, error="HeyGen aspect_ratio is invalid.")
+    resolution = cleaned["resolution"]
+    if resolution is not None and resolution not in {"720p", "1080p", "4k"}:
+        return ToolResult(success=False, error="HeyGen resolution is invalid.")
+
+    requested_output_path = inputs.get("output_path")
+    if requested_output_path is None:
+        return ToolResult(
+            success=False,
+            error="HeyGen requires an explicit output_path before submission.",
+        )
+    if not isinstance(requested_output_path, str) or not requested_output_path.strip():
+        return ToolResult(success=False, error="HeyGen output_path must target a regular file.")
+    output_candidate = Path(requested_output_path.strip())
+    if output_candidate.is_symlink() or (output_candidate.exists() and not output_candidate.is_file()):
+        return ToolResult(success=False, error="HeyGen output_path must target a regular file.")
+    preflight_path: Path | None = None
+    try:
+        output_candidate.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(
+            prefix=".heygen-output-preflight.",
+            dir=output_candidate.parent,
+            delete=False,
+        ) as preflight:
+            preflight_path = Path(preflight.name)
+    except OSError:
+        return ToolResult(success=False, error="HeyGen could not prepare the output directory.")
+    finally:
+        if preflight_path is not None:
+            preflight_path.unlink(missing_ok=True)
+
+    api_key = os.environ.get("HEYGEN_API_KEY")
+    if not api_key:
+        return ToolResult(success=False, error="HEYGEN_API_KEY not set.")
+
+    motion_prompt = cleaned["motion_prompt"] or cleaned["prompt"]
     request_payload: dict[str, Any] = {
         "type": "avatar" if avatar_id else "image",
         "aspect_ratio": aspect_ratio,
@@ -541,72 +766,201 @@ def generate_heygen_video(inputs: dict[str, Any]) -> ToolResult:
     elif image_asset_id:
         request_payload["image"] = {"type": "asset_id", "asset_id": image_asset_id}
     else:
+        if ref_path is None:
+            return ToolResult(success=False, error="HeyGen reference_image_path is invalid.")
         path = Path(ref_path)
-        if not path.is_file():
-            return ToolResult(success=False, error=f"HeyGen reference image not found: {path}")
-        media_type = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
-        if not media_type.startswith("image/"):
-            return ToolResult(success=False, error=f"HeyGen reference_image_path must be an image: {path}")
+        if path.is_symlink() or not path.is_file():
+            return ToolResult(success=False, error="HeyGen reference_image_path was not found.")
+        try:
+            image_size = path.stat().st_size
+        except OSError:
+            return ToolResult(success=False, error="HeyGen reference_image_path could not be inspected.")
+        if image_size <= 0 or image_size > HEYGEN_MAX_IMAGE_BYTES:
+            return ToolResult(success=False, error="HeyGen reference_image_path exceeds the supported size.")
+        try:
+            from PIL import Image
+
+            with Image.open(path) as image:
+                image_format = image.format
+                image.verify()
+            media_type = {
+                "JPEG": "image/jpeg",
+                "PNG": "image/png",
+                "WEBP": "image/webp",
+            }.get(image_format or "")
+            if media_type is None:
+                raise ValueError("unsupported image format")
+            image_data = path.read_bytes()
+        except Exception:
+            return ToolResult(
+                success=False,
+                error="HeyGen reference_image_path must contain a supported image.",
+            )
         request_payload["image"] = {
             "type": "base64",
             "media_type": media_type,
-            "data": base64.b64encode(path.read_bytes()).decode("ascii"),
+            "data": base64.b64encode(image_data).decode("ascii"),
         }
 
     for key, value in (
         ("script", script),
         ("audio_url", audio_url),
         ("audio_asset_id", audio_asset_id),
-        ("voice_id", inputs.get("voice_id")),
+        ("voice_id", cleaned["voice_id"]),
         ("motion_prompt", motion_prompt),
-        ("title", inputs.get("title")),
-        ("resolution", inputs.get("resolution")),
+        ("title", cleaned["title"]),
+        ("resolution", resolution),
     ):
         if value is not None:
             request_payload[key] = value
 
-    requested_output_path = inputs.get("output_path")
-    if requested_output_path is not None:
-        if not isinstance(requested_output_path, str) or not requested_output_path.strip():
-            return ToolResult(success=False, error="HeyGen output_path must target a regular file.")
-        output_candidate = Path(requested_output_path)
-        if output_candidate.is_symlink() or (output_candidate.exists() and not output_candidate.is_file()):
-            return ToolResult(success=False, error="HeyGen output_path must target a regular file.")
-        preflight_path: Path | None = None
-        try:
-            output_candidate.parent.mkdir(parents=True, exist_ok=True)
-            with tempfile.NamedTemporaryFile(
-                prefix=".heygen-output-preflight.",
-                dir=output_candidate.parent,
-                delete=False,
-            ) as preflight:
-                preflight_path = Path(preflight.name)
-        except OSError:
-            return ToolResult(success=False, error="HeyGen could not prepare the output directory.")
-        finally:
-            if preflight_path is not None:
-                preflight_path.unlink(missing_ok=True)
-
-    response = requests.post(
-        "https://api.heygen.com/v3/videos",
-        headers={"x-api-key": api_key, "Content-Type": "application/json"},
-        json=request_payload,
-        timeout=30,
-    )
-    response.raise_for_status()
-    payload = response.json()
-    video_id = payload.get("data", {}).get("video_id")
+    state["submission_state"] = "unknown"
+    state["job_state"] = "unknown"
+    try:
+        response = requests.post(
+            "https://api.heygen.com/v3/videos",
+            headers={"x-api-key": api_key, "Content-Type": "application/json"},
+            json=request_payload,
+            timeout=30,
+            allow_redirects=False,
+        )
+    except requests.RequestException:
+        return _heygen_failure(
+            "HeyGen create request failed; submission status is unknown.",
+            submission_state="unknown",
+            job_state="unknown",
+        )
+    if 300 <= response.status_code < 400:
+        return _heygen_failure(
+            "HeyGen create request returned a redirect; submission status is unknown.",
+            submission_state="unknown",
+            job_state="unknown",
+        )
+    if response.status_code >= 500:
+        return _heygen_failure(
+            "HeyGen create request failed; submission status is unknown.",
+            submission_state="unknown",
+            job_state="unknown",
+        )
+    if response.status_code >= 400:
+        return _heygen_failure(
+            "HeyGen create request was rejected.",
+            submission_state="rejected",
+            job_state="not_created",
+        )
+    try:
+        response.raise_for_status()
+        payload = response.json()
+    except (requests.RequestException, TypeError, ValueError):
+        return _heygen_failure(
+            "HeyGen create response was invalid; submission status is unknown.",
+            submission_state="unknown",
+            job_state="unknown",
+        )
+    if not isinstance(payload, dict) or not isinstance(payload.get("data"), dict):
+        return _heygen_failure(
+            "HeyGen create response was invalid; submission status is unknown.",
+            submission_state="unknown",
+            job_state="unknown",
+        )
+    video_id = payload["data"].get("video_id")
     if not isinstance(video_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", video_id):
-        return ToolResult(success=False, error="HeyGen create response did not include a valid video_id.")
+        return _heygen_failure(
+            "HeyGen create response did not include a valid video_id; submission status is unknown.",
+            submission_state="unknown",
+            job_state="unknown",
+        )
+    state["submission_state"] = "accepted"
+    state["job_state"] = "unknown"
+    state["video_id"] = video_id
 
-    video = poll_heygen(video_id, api_key, timeout=600)
+    try:
+        video = poll_heygen(video_id, api_key, timeout=600)
+    except _HeyGenJobStateError as exc:
+        return _heygen_failure(
+            str(exc),
+            submission_state="accepted",
+            job_state=exc.job_state,
+            video_id=exc.video_id,
+        )
+    except Exception:
+        return _heygen_failure(
+            "HeyGen polling failed; job state is unknown.",
+            submission_state="accepted",
+            job_state="unknown",
+            video_id=video_id,
+        )
+    state["job_state"] = "completed"
     video_url = video["video_url"]
     if not _is_safe_https_url(video_url):
-        return ToolResult(success=False, error="HeyGen completed without a valid HTTPS video_url.")
-    output_path = Path(inputs.get("output_path", f"heygen_video_{video_id}.mp4"))
+        return _heygen_failure(
+            "HeyGen completed without a valid HTTPS video_url.",
+            submission_state="accepted",
+            job_state="completed",
+            video_id=video_id,
+        )
+    if not _is_safe_https_url(
+        video_url,
+        allowed_host_suffixes=HEYGEN_DOWNLOAD_HOST_SUFFIXES,
+    ):
+        return _heygen_failure(
+            "HeyGen completed without a trusted HTTPS video_url.",
+            submission_state="accepted",
+            job_state="completed",
+            video_id=video_id,
+        )
+    output_path = output_candidate
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    download = requests.get(video_url, timeout=120)
-    download.raise_for_status()
+    try:
+        download = requests.get(
+            video_url,
+            timeout=120,
+            allow_redirects=False,
+            stream=True,
+        )
+    except requests.RequestException:
+        return _heygen_failure(
+            "HeyGen download request failed for the completed job.",
+            submission_state="accepted",
+            job_state="completed",
+            video_id=video_id,
+        )
+    if 300 <= download.status_code < 400:
+        return _heygen_failure(
+            "HeyGen download returned a redirect.",
+            submission_state="accepted",
+            job_state="completed",
+            video_id=video_id,
+        )
+    if download.status_code >= 400:
+        return _heygen_failure(
+            "HeyGen download request failed for the completed job.",
+            submission_state="accepted",
+            job_state="completed",
+            video_id=video_id,
+        )
+    try:
+        download.raise_for_status()
+    except requests.RequestException:
+        return _heygen_failure(
+            "HeyGen download request failed for the completed job.",
+            submission_state="accepted",
+            job_state="completed",
+            video_id=video_id,
+        )
+    raw_content_length = download.headers.get("Content-Length")
+    if raw_content_length is not None:
+        try:
+            content_length = int(raw_content_length)
+        except (TypeError, ValueError):
+            content_length = None
+        if content_length is not None and content_length > HEYGEN_MAX_DOWNLOAD_BYTES:
+            return _heygen_failure(
+                "HeyGen download exceeded the maximum artifact size.",
+                submission_state="accepted",
+                job_state="completed",
+                video_id=video_id,
+            )
     staging_path: Path | None = None
     try:
         with tempfile.NamedTemporaryFile(
@@ -615,14 +969,43 @@ def generate_heygen_video(inputs: dict[str, Any]) -> ToolResult:
             dir=output_path.parent,
             delete=False,
         ) as staging:
-            staging.write(download.content)
             staging_path = Path(staging.name)
+            downloaded_bytes = 0
+            for chunk in download.iter_content(chunk_size=1024 * 1024):
+                if not chunk:
+                    continue
+                downloaded_bytes += len(chunk)
+                if downloaded_bytes > HEYGEN_MAX_DOWNLOAD_BYTES:
+                    return _heygen_failure(
+                        "HeyGen download exceeded the maximum artifact size.",
+                        submission_state="accepted",
+                        job_state="completed",
+                        video_id=video_id,
+                    )
+                staging.write(chunk)
         if not _is_valid_video(staging_path):
-            return ToolResult(success=False, error="HeyGen download was not a valid video artifact.")
+            return _heygen_failure(
+                "HeyGen download was not a valid video artifact.",
+                submission_state="accepted",
+                job_state="completed",
+                video_id=video_id,
+            )
         os.replace(staging_path, output_path)
         staging_path = None
+    except requests.RequestException:
+        return _heygen_failure(
+            "HeyGen download request failed for the completed job.",
+            submission_state="accepted",
+            job_state="completed",
+            video_id=video_id,
+        )
     except OSError:
-        return ToolResult(success=False, error="HeyGen could not publish the downloaded video artifact.")
+        return _heygen_failure(
+            "HeyGen could not publish the downloaded video artifact.",
+            submission_state="accepted",
+            job_state="completed",
+            video_id=video_id,
+        )
     finally:
         if staging_path is not None:
             staging_path.unlink(missing_ok=True)
@@ -642,10 +1025,15 @@ def generate_heygen_video(inputs: dict[str, Any]) -> ToolResult:
             "format": "mp4",
             "duration_seconds": video.get("duration"),
             "cost_reported": False,
-            "expected_cost_ceiling_usd": expected_cost,
+            "actual_cost_usd": None,
+            "billing_state": "unknown",
+            "submission_state": "accepted",
+            "job_state": "completed",
+            "retry_safe": False,
             **probe_output(output_path),
         },
         artifacts=[str(output_path)],
+        cost_usd=None,
         model=source_type,
     )
 

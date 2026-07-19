@@ -1,17 +1,18 @@
-// heygen.mjs — vendored HeyGen REST helpers (auth + transport) for the audio
-// pipeline. The credential resolver is copied from hyperframes-media's
-// heygen-tts.mjs (and matches the hyperframes CLI auth): first usable source
-// wins — $HEYGEN_API_KEY / $HYPERFRAMES_API_KEY → a nearby .env → ~/.heygen/
-// credentials (oauth → Bearer, else api_key → X-Api-Key; $HEYGEN_CONFIG_DIR
-// overrides the dir). Vendored so the skill ships standalone. Pure node.
+// HeyGen audio compatibility boundary.
+//
+// Hyperframes still imports these symbols, but OpenMontage has no governed
+// HeyGen TTS, music-library, or sound-library adapter. Keep the boundary
+// fail-closed so existing provider selection falls through to approved/local
+// routes without authenticating or making a network request.
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 
-export const HEYGEN_BASE = "https://api.heygen.com/v3";
+const UNAVAILABLE =
+  "HeyGen audio is unavailable: OpenMontage has no governed HeyGen audio adapter.";
 
-// Walk up ≤5 dirs from startDir; load the first .env (shell env always wins).
+// Retained for the shared audio entrypoint, which also loads non-HeyGen provider
+// variables. Shell environment values always win.
 export function loadEnvFromDir(startDir) {
   let dir = resolve(startDir);
   for (let i = 0; i < 5; i++) {
@@ -24,13 +25,13 @@ export function loadEnvFromDir(startDir) {
         const eq = line.indexOf("=");
         if (eq < 1) continue;
         const key = line.slice(0, eq).trim();
-        let val = line.slice(eq + 1).trim();
-        if (val.startsWith('"') || val.startsWith("'")) {
-          const q = val[0];
-          const end = val.indexOf(q, 1);
-          val = end > 0 ? val.slice(1, end) : val.slice(1);
+        let value = line.slice(eq + 1).trim();
+        if (value.startsWith('"') || value.startsWith("'")) {
+          const quote = value[0];
+          const end = value.indexOf(quote, 1);
+          value = end > 0 ? value.slice(1, end) : value.slice(1);
         }
-        if (!(key in process.env)) process.env[key] = val;
+        if (!(key in process.env)) process.env[key] = value;
       }
       return;
     }
@@ -40,92 +41,22 @@ export function loadEnvFromDir(startDir) {
   }
 }
 
-// → { headers } | { expired: true } | null. Never throws.
 export function heygenCredential() {
-  const envKey = process.env.HEYGEN_API_KEY || process.env.HYPERFRAMES_API_KEY;
-  if (envKey) return { headers: { "X-Api-Key": envKey } };
-
-  const file = join(process.env.HEYGEN_CONFIG_DIR || join(homedir(), ".heygen"), "credentials");
-  if (!existsSync(file)) return null;
-  const raw = readFileSync(file, "utf8").trim();
-  if (!raw) return null;
-  if (!raw.startsWith("{")) return { headers: { "X-Api-Key": raw } };
-
-  // A malformed credentials file (partial write / wrong shape) must degrade to
-  // "no credential", not crash the engine at startup — this function never throws.
-  let cred;
-  try {
-    cred = JSON.parse(raw);
-  } catch {
-    return null;
-  }
-  const oauth = cred.oauth;
-  if (oauth?.access_token) {
-    const expired = oauth.expires_at && new Date(oauth.expires_at).getTime() - 60_000 < Date.now();
-    if (!expired) return { headers: { Authorization: `Bearer ${oauth.access_token}` } };
-    if (!cred.api_key) return { expired: true };
-  }
-  if (cred.api_key) return { headers: { "X-Api-Key": cred.api_key } };
   return null;
 }
 
-// → auth headers object, or throw with a fix hint.
 export function heygenAuthHeaders() {
-  const cred = heygenCredential();
-  if (cred?.headers) return cred.headers;
-  if (cred?.expired)
-    throw new Error(
-      "HeyGen OAuth token expired — run `npx hyperframes auth refresh` (or `npx hyperframes auth login`)",
-    );
-  throw new Error(
-    "no HeyGen credentials — set $HEYGEN_API_KEY, or run `npx hyperframes auth login` (writes ~/.heygen/credentials)",
-  );
+  throw new Error(UNAVAILABLE);
 }
 
-// Authed JSON request against the v3 API; throws on a non-OK status.
-export async function heygenJSON(path, { method = "GET", headers = {}, body } = {}) {
-  const opts = { method, headers: { ...headers } };
-  if (body !== undefined) {
-    opts.headers["Content-Type"] = "application/json";
-    opts.body = JSON.stringify(body);
-  }
-  const res = await fetch(`${HEYGEN_BASE}${path}`, opts);
-  if (!res.ok) {
-    const detail = await res.text().catch(() => "");
-    throw new Error(
-      `HeyGen ${method} ${path} → HTTP ${res.status}${detail ? `\n${detail.slice(0, 300)}` : ""}`,
-    );
-  }
-  return res.json();
+export async function heygenJSON() {
+  throw new Error(UNAVAILABLE);
 }
 
-// Download a (presigned) URL to destPath; returns byte length.
-export async function downloadTo(url, destPath) {
-  const res = await fetch(url);
-  if (!res.ok) throw new Error(`download HTTP ${res.status}: ${String(url).slice(0, 80)}`);
-  const bytes = Buffer.from(await res.arrayBuffer());
-  mkdirSync(dirname(destPath), { recursive: true });
-  writeFileSync(destPath, bytes);
-  return bytes.length;
+export async function downloadTo() {
+  throw new Error(UNAVAILABLE);
 }
 
-// Retrieval search over HeyGen's audio catalog (NOT generation). type =
-// "music" | "sound_effects". Returns the ranked results array (best first); each
-// item has a presigned `audio_url` (+ `duration`, `description`, `name`, `score`).
-// `query` is required (≥1 char, empty → HTTP 400) and `limit` is capped at 50.
-// `minScore`: omit to use the server default (0.7). That default is TOO HIGH for
-// sound_effects — good SFX hits score ~0.5–0.67, so callers wanting SFX should
-// pass a lower floor (~0.4); music scores high and is fine at the default.
-export async function searchSounds(query, type, headers, { limit = 5, minScore } = {}) {
-  const params = new URLSearchParams({ query, type, limit: String(limit) });
-  if (minScore != null) params.set("min_score", String(minScore));
-  const payload = await heygenJSON(`/audio/sounds?${params.toString()}`, { headers });
-  // `data` comes back as a ranked array (best first). Older responses keyed it by
-  // numeric index ("0","1",…); normalize both shapes to an array (empty → []).
-  const data = payload?.data ?? payload;
-  if (Array.isArray(data)) return data;
-  if (data && typeof data === "object") return Object.values(data);
-  throw new Error(
-    `unexpected /audio/sounds shape — top keys: ${Object.keys(payload ?? {}).join(", ")}`,
-  );
+export async function searchSounds() {
+  throw new Error(UNAVAILABLE);
 }

@@ -27,7 +27,7 @@ class VideoSelector(BaseTool):
     MOTION_REQUIRED_OPERATIONS = frozenset({"image_to_video", "reference_to_video"})
     # Default score gap for the preferred_provider override (see input_schema).
     PREFERRED_PROVIDER_GAP = 0.15
-    NON_SUBSTITUTABLE_PROVIDERS = frozenset({"muapi"})
+    NON_SUBSTITUTABLE_PROVIDERS = frozenset({"heygen", "muapi"})
 
     capabilities = [
         "text_to_video", "image_to_video", "stock_video",
@@ -47,7 +47,18 @@ class VideoSelector(BaseTool):
 
     input_schema = {
         "type": "object",
-        "required": ["prompt"],
+        "anyOf": [
+            {"required": ["prompt"]},
+            {
+                "properties": {"preferred_provider": {"const": "heygen"}},
+                "required": [
+                    "preferred_provider",
+                    "output_path",
+                    "paid_call_approved",
+                    "unmetered_cost_acknowledged",
+                ],
+            },
+        ],
         "properties": {
             "prompt": {"type": "string"},
             "preferred_provider": {
@@ -99,6 +110,20 @@ class VideoSelector(BaseTool):
                 "type": "string",
                 "description": "URL of a reference image for image_to_video.",
             },
+            "script": {
+                "type": "string",
+                "description": "Exact spoken script for an explicit HeyGen avatar request.",
+            },
+            "audio_url": {
+                "type": "string",
+                "description": "HTTPS audio source for an explicit HeyGen avatar request.",
+            },
+            "audio_asset_id": {"type": "string"},
+            "avatar_id": {"type": "string"},
+            "image_asset_id": {"type": "string"},
+            "voice_id": {"type": "string"},
+            "motion_prompt": {"type": "string"},
+            "title": {"type": "string"},
             "reference_image_urls": {
                 "type": "array",
                 "items": {"type": "string"},
@@ -220,7 +245,14 @@ class VideoSelector(BaseTool):
             },
             "paid_call_approved": {
                 "type": "boolean",
-                "description": "Explicit approval for a paid provider call; required by MuAPI.",
+                "description": "Explicit approval for a paid provider call.",
+            },
+            "unmetered_cost_acknowledged": {
+                "type": "boolean",
+                "description": (
+                    "Required by HeyGen to acknowledge that OpenMontage cannot estimate, cap, "
+                    "or reconcile the provider charge."
+                ),
             },
             "expected_cost_usd": {
                 "type": "number",
@@ -250,7 +282,11 @@ class VideoSelector(BaseTool):
         See :meth:`fallback_tools_for` for the input-aware form used during
         routing, which drops ``image_selector`` for motion-required briefs.
         """
-        return [t.name for t in self._providers()] + ["image_selector"]
+        return [
+            t.name
+            for t in self._providers()
+            if t.provider not in self.NON_SUBSTITUTABLE_PROVIDERS
+        ] + ["image_selector"]
 
     def fallback_tools_for(self, inputs: dict[str, object]) -> list[str]:
         """Input-aware fallback list used during routing.
@@ -262,7 +298,11 @@ class VideoSelector(BaseTool):
         caller — with no director skill enforcing the prohibition — still cannot
         fall back to an image tool when motion was requested.
         """
-        tools = [t.name for t in self._providers()]
+        tools = [
+            t.name
+            for t in self._providers()
+            if t.provider not in self.NON_SUBSTITUTABLE_PROVIDERS
+        ]
         operation = inputs.get("operation", "text_to_video")
         if operation in self.MOTION_REQUIRED_OPERATIONS:
             return tools
@@ -273,6 +313,8 @@ class VideoSelector(BaseTool):
         """Built at runtime from each provider's best_for field."""
         matrix = {}
         for tool in self._providers():
+            if tool.provider in self.NON_SUBSTITUTABLE_PROVIDERS:
+                continue
             strength = ", ".join(tool.best_for) if tool.best_for else tool.name
             matrix[tool.provider] = {"tool": tool.name, "strength": strength}
         return matrix
@@ -282,7 +324,7 @@ class VideoSelector(BaseTool):
             return ToolStatus.AVAILABLE
         return ToolStatus.UNAVAILABLE
 
-    def estimate_cost(self, inputs: dict[str, object]) -> float:
+    def estimate_cost(self, inputs: dict[str, object]) -> float | None:
         candidates = self._filter_candidates(inputs, self._providers())
         if not candidates:
             return 0.0
@@ -305,7 +347,7 @@ class VideoSelector(BaseTool):
         if inputs.get("operation") == "rank":
             rank_inputs = self._rank_inputs(inputs)
             task_context = self._prepare_task_context(rank_inputs)
-            candidates = self._filter_candidates(rank_inputs, candidates)
+            candidates = self._metadata_candidates(rank_inputs, candidates)
             rankings = rank_providers(candidates, task_context)
             return ToolResult(
                 success=True,
@@ -338,7 +380,7 @@ class VideoSelector(BaseTool):
             if "query" in required and "query" not in adapted:
                 adapted["query"] = adapted.get("prompt", "")
 
-        if tool.provider in self.NON_SUBSTITUTABLE_PROVIDERS:
+        if tool.provider == "muapi":
             provider_inputs = adapted.get("provider_inputs") or {}
             if isinstance(provider_inputs, dict):
                 provider_inputs = dict(provider_inputs)
@@ -366,12 +408,16 @@ class VideoSelector(BaseTool):
             if score:
                 result.data["provider_score"] = score.to_dict()
             result.data.update(self._tool_context_payload(tool))
-            result.data["alternatives_considered"] = [
-                t.name for t in candidates
-                if t.name != tool.name and t.get_status().value == "available"
-            ]
-            # Input-aware fallback list (drops image_selector for motion-required briefs).
-            result.data.setdefault("fallback_tools", self.fallback_tools_for(inputs))
+            if tool.provider in self.NON_SUBSTITUTABLE_PROVIDERS:
+                result.data["alternatives_considered"] = []
+                result.data["fallback_tools"] = []
+            else:
+                result.data["alternatives_considered"] = [
+                    t.name for t in self._metadata_candidates(inputs, candidates)
+                    if t.name != tool.name and t.get_status().value == "available"
+                ]
+                # Input-aware fallback list (drops image_selector for motion-required briefs).
+                result.data.setdefault("fallback_tools", self.fallback_tools_for(inputs))
         return result
 
     def _select_best_tool(
@@ -535,6 +581,19 @@ class VideoSelector(BaseTool):
                 filtered.append(tool)
 
         return filtered if matched_operation else candidates
+
+    def _metadata_candidates(
+        self,
+        inputs: dict[str, object],
+        candidates: list[BaseTool],
+    ) -> list[BaseTool]:
+        """Return only providers safe to advertise for this exact request."""
+        return [
+            tool
+            for tool in self._filter_candidates(inputs, candidates)
+            if tool.provider not in self.NON_SUBSTITUTABLE_PROVIDERS
+            and self._tool_selectable(tool, inputs)
+        ]
 
     @staticmethod
     def _operation_ready(tool: BaseTool, operation: str) -> bool:

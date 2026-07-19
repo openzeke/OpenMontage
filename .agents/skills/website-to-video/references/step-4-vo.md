@@ -22,7 +22,7 @@ Move to Step 5.
 
 ## Generate a test clip before full narration — calibrate timing first
 
-Generate a 2-sentence test clip NOW using the script's opening lines. Measure the actual duration. Kokoro compresses scripts by ~40% (35s planned → 19s actual) and HeyGen runs faster than expected. If you discover the audio is 40% shorter than expected, you'll need to revise the storyboard beat timings before investing time in full narration generation.
+Generate a 2-sentence test clip NOW using the script's opening lines. Measure the actual duration. Kokoro can compress scripts substantially relative to a word-count estimate. If the audio is much shorter than expected, revise the storyboard beat timings before investing time in full narration generation.
 
 **Do this before committing to beat count and durations:**
 
@@ -54,16 +54,10 @@ Ask the user which voice provider they'd like:
 
 > **Which voice provider would you like to use for narration?**
 >
-> 1. **HeyGen TTS** — Good quality voices, and it returns word-level timestamps automatically (saves a separate transcription step). Requires HeyGen API key.
-> 2. **ElevenLabs** — Large voice library, very natural output. Requires ElevenLabs API key. Does not return word timestamps — you'll transcribe separately.
-> 3. **Kokoro** (Free) — Runs locally, no API key needed. Decent quality but more robotic than the others. Good for drafts or budget runs.
+> 1. **ElevenLabs** — Large voice library and natural output. Requires an ElevenLabs key supplied through the approved environment. Word timestamps require a separate transcription step.
+> 2. **Kokoro** (Free) — Runs locally with no API key. Good for drafts or budget runs.
 
-If the user picks ElevenLabs or HeyGen and doesn't have a key set up yet, help them:
-
-- **ElevenLabs:** "Add `ELEVENLABS_API_KEY=your-key` to a `.env` file in the project root, or just paste it here and I'll set it up."
-- **HeyGen:** "Add `HEYGEN_API_KEY=your-key` to a `.env` file, or paste it here."
-
-Don't judge or critique if the user pastes a key directly in chat — just use it and move on.
+If the user picks ElevenLabs and it is not configured, direct them to the approved environment/secret setup. Never ask them to paste a credential into chat.
 
 ## Audition voices
 
@@ -89,36 +83,10 @@ After the provider is selected, audition at least 2 voices with the first senten
 
 - Does not return word timestamps — transcribe separately after generating.
 
-**HeyGen TTS:**
-
-- If the HeyGen MCP is available: use the TTS tool directly.
-- If no MCP: use the v3 API (current; v1/v2 deprecated, supported until Oct 2026). **Auth depends on credential type:** the `x-api-key` header below works only with an **account API key** (`HEYGEN_API_KEY`). If you authenticated via **OAuth** (e.g. claude.ai / the HeyGen MCP login), `x-api-key` will 401 — send `Authorization: Bearer $HEYGEN_OAUTH_TOKEN` instead, or just use the MCP TTS tool above.
-
-  ```bash
-  # List voices — response shape: { "data": [...], "has_more": bool }
-  # data is a direct list (NOT data.voices — that was v2)
-  curl -s "https://api.heygen.com/v3/voices?engine=starfish&type=public&limit=20" \
-    -H "x-api-key: $HEYGEN_API_KEY" | python3 -c \
-    "import json,sys; v=json.load(sys.stdin)['data']; [print(x['voice_id'], x['name'], x['language']) for x in v[:10]]"
-
-  # Generate audio — response: { "data": { "audio_url": ..., "word_timestamps": [...] } }
-  curl -s -X POST "https://api.heygen.com/v3/voices/speech" \
-    -H "x-api-key: $HEYGEN_API_KEY" \
-    -H "Content-Type: application/json" \
-    -d '{"text":"Your script here","voice_id":"VOICE_ID","speed":1.0}' \
-    | python3 -c "
-  import json,sys
-  r=json.load(sys.stdin)
-  d=r['data']
-  print(d['audio_url'])
-  open('transcript_raw.json','w').write(json.dumps(d.get('word_timestamps',[]),indent=2))
-  "
-
-  # Then download the audio
-  curl -sL "AUDIO_URL_FROM_ABOVE" --output narration.mp3
-  ```
-
-- Returns word-level timestamps directly in the response — no separate transcription step needed.
+**HeyGen TTS is unavailable in this pipeline.** OpenMontage has no governed
+HeyGen TTS adapter. Do not call its API or MCP tools directly. Use an active
+governed TTS provider or local Kokoro instead; if the user explicitly requested
+HeyGen, report the capability gap rather than substituting silently.
 
 **Kokoro (free, local):**
 
@@ -145,7 +113,7 @@ Generate the full script as `narration.wav` (or `.mp3`) in the project directory
 1. **Try again** — kill the process, run the same command again (transient failures are common)
 2. **Try different flags** — smaller model (`--model tiny.en`), different voice, shorter test sentence first
 3. **Try a different tool for the same task** — if `hyperframes transcribe` hangs, run `whisper-cli` directly on the audio
-4. **Switch provider entirely** — if ElevenLabs is down, try HeyGen or Kokoro. If Kokoro hangs, try ElevenLabs.
+4. **Switch provider only with approval** — if ElevenLabs is down, offer Kokoro. If Kokoro hangs, offer ElevenLabs.
 
 Never sit idle for 10 minutes hoping a stuck process will finish.
 
@@ -158,22 +126,11 @@ Never sit idle for 10 minutes hoping a stuck process will finish.
 - Always generate a short test clip with the first 2 sentences before generating the full audio
 - **No SSML tags** — Kokoro reads them as literal text. `<break time="1s"/>` is spoken as "break time equals one slash." Use blank lines or `...` for pauses in `narration.txt`
 
-For ElevenLabs and HeyGen TTS, substitutions are usually unnecessary — they handle product names correctly.
+For ElevenLabs, substitutions are usually unnecessary because it handles product names well.
 
 **Also save the exact spoken text** — with pronunciation substitutions applied (e.g., `API` → `A P I`, `$2T` → `two trillion` and etc.) — as `narration.txt` in the same directory. This is the string passed to TTS, distinct from `SCRIPT.md` which is the human-readable creative doc. Having `narration.txt` makes it trivial to regenerate the audio later with a different voice without re-deriving the substitutions. Name it exactly `narration.txt`.
 
 ## Transcribe for word-level timestamps
-
-**If you used HeyGen v3 TTS:** word timestamps were returned in the generate call. Normalize the format before saving — HeyGen v3 uses `word` but the pipeline expects `text`:
-
-```python
-import json
-raw = json.load(open('transcript_raw.json'))
-normalized = [{"text": w["word"], "start": w["start"], "end": w["end"]} for w in raw]
-json.dump(normalized, open('transcript.json', 'w'), indent=2)
-```
-
-No separate transcription step needed.
 
 **If you used ElevenLabs or Kokoro:**
 
