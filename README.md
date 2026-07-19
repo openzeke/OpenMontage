@@ -234,7 +234,9 @@ PIXABAY_API_KEY=your-key       # Free stock footage and images
 UNSPLASH_ACCESS_KEY=your-key   # Free stock images
 
 # Music:
-SUNO_API_KEY=your-key          # Full songs, instrumentals, any genre
+ACESTEP_API_URL=                # Private ACE-Step service endpoint
+ACESTEP_API_KEY=                # Private ACE-Step bearer token
+SUNO_DISABLED=true              # Suno is excluded by provider policy
 
 # Voice & images:
 ELEVENLABS_API_KEY=your-key    # Premium TTS, AI music, sound effects
@@ -243,8 +245,10 @@ XAI_API_KEY=your-key           # xAI Grok image edits/generation + Grok video ge
 GOOGLE_API_KEY=your-key        # Google Imagen images, Google TTS (700+ voices)
 
 # More video providers:
-HEYGEN_API_KEY=your-key        # HeyGen — VEO, Sora, Runway, Kling via single gateway
+HEYGEN_API_KEY=your-key        # HeyGen avatar/image presenter video
 RUNWAY_API_KEY=your-key        # Runway Gen-4 direct
+MUAPI_API_KEY=your-key         # MuAPI — explicit endpoint, approval, cost, and timeout per call
+MUAPI_CLI=                     # Optional absolute path to official muapi-cli 0.2.7
 ```
 
 <details>
@@ -435,7 +439,7 @@ Final video output -- only if self-review passes
 OpenMontage/
 ├── tools/              # 48 Python tools (the agent's hands)
 │   ├── video/          # 13 video gen tools + compose, stitch, trim
-│   ├── audio/          # 4 TTS providers + Suno/ElevenLabs music, mixing, enhancement
+│   ├── audio/          # 4 TTS providers + ACE-Step/explicit ElevenLabs music, mixing, enhancement
 │   ├── graphics/       # 9 image/graphics generation tools + diagrams, code snippets, math
 │   ├── enhancement/    # Upscale, bg remove, face enhance, color grade
 │   ├── analysis/       # Transcription, scene detect, frame sampling
@@ -473,7 +477,7 @@ Each tool declares which Layer 3 skills it relies on. The agent reads Layer 1 to
 > **Full setup guide with pricing and free tiers:** [`docs/PROVIDERS.md`](docs/PROVIDERS.md)
 
 <details>
-<summary><strong>Video Generation — 15 providers</strong></summary>
+<summary><strong>Video Generation — 16 providers</strong></summary>
 
 | Provider | Type | Notes |
 |----------|------|-------|
@@ -484,7 +488,8 @@ Each tool declares which Layer 3 skills it relies on. The agent reads Layer 1 to
 | **Grok Imagine Video** | Cloud API | Strong reference-image video and xAI-native short-form generation |
 | **Higgsfield** | Cloud API | Multi-model orchestrator with Soul ID for character consistency |
 | **MiniMax** | Cloud API | Cost-effective |
-| **HeyGen** | Cloud API | Multi-model gateway |
+| **HeyGen** | Cloud API | Avatar/image presenter video through the documented v3 API |
+| **MuAPI** | Cloud API | Explicit endpoint selection through official muapi-cli 0.2.7; approval, cost, and timeout required |
 | **WAN 2.1** | Local GPU | Free, 1.3B and 14B variants |
 | **Hunyuan** | Local GPU | Free, high quality |
 | **CogVideo** | Local GPU | Free, 2B and 5B variants |
@@ -534,7 +539,7 @@ Each tool declares which Layer 3 skills it relies on. The agent reads Layer 1 to
 
 | Provider | Type | Notes |
 |----------|------|-------|
-| **Suno AI** | Cloud API | Full song generation with vocals, lyrics, any genre. Up to 8 minutes. |
+| **ACE-Step 1.5** | Private HTTP API | Default music generation for instrumental tracks or songs with explicit lyrics |
 | **ElevenLabs Music** | Cloud API | AI music generation |
 | **ElevenLabs SFX** | Cloud API | Sound effect generation |
 

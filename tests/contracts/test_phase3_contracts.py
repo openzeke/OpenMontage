@@ -167,10 +167,18 @@ class TestMusicGen:
         assert info["name"] == "music_gen"
         assert info["tier"] == "generate"
 
-    def test_cost_estimate_scales_with_duration(self):
+    def test_cost_estimate_scales_with_duration(self, monkeypatch):
+        # This is the paid ElevenLabs fallback estimate. ACE-Step has a separate
+        # zero-cost contract and may be configured in the developer's .env.
+        monkeypatch.delenv("ACESTEP_API_URL", raising=False)
+        monkeypatch.delenv("ACESTEP_API_KEY", raising=False)
         tool = MusicGen()
-        cost_30 = tool.estimate_cost({"prompt": "ambient", "duration_seconds": 30})
-        cost_60 = tool.estimate_cost({"prompt": "ambient", "duration_seconds": 60})
+        cost_30 = tool.estimate_cost(
+            {"provider": "elevenlabs", "prompt": "ambient", "duration_seconds": 30}
+        )
+        cost_60 = tool.estimate_cost(
+            {"provider": "elevenlabs", "prompt": "ambient", "duration_seconds": 60}
+        )
         assert cost_60 > cost_30
 
     def test_capabilities(self):

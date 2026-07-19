@@ -2,6 +2,28 @@
 
 Everything you need to know about every provider in OpenMontage — setup instructions, pricing, free tiers, and what each unlocks.
 
+## OpenZeke deployment profile
+
+- **Music:** `music_gen` prefers the separately hosted private ACE-Step service when
+  `ACESTEP_API_URL` and `ACESTEP_API_KEY` are set and the initialized model passes
+  `/health`. It reports zero provider cost and fails closed when ACE-Step is
+  unavailable. ElevenLabs music requires explicit `provider="elevenlabs"` and
+  `paid_call_approved=true`; it is never an automatic fallback. This deployment
+  sets `SUNO_DISABLED=true`, which keeps Suno unavailable even if a key appears.
+- **MuAPI:** `muapi_video` runs the official `muapi-cli` with an explicit model
+  endpoint after local version and read-only account checks. Calls require
+  `preferred_provider="muapi"`, `provider_inputs`, integer `duration`,
+  `aspect_ratio`, `output_path`, `expected_cost_usd`, `timeout_seconds`, and
+  `paid_call_approved=true`; the OpenMontage host requires
+  official `muapi-cli` 0.2.7 plus `ffprobe`. Inputs use a private transient file, retries are
+  disabled, waits are capped at 600 seconds, and downloads must pass `ffprobe`
+  before atomic publication.
+- **HeyGen and ElevenLabs:** retain the existing `heygen_video`,
+  `elevenlabs_tts`, explicit paid-music, and sound-effect paths. Both credentials are
+  fetched by exact key from the scoped `/shared/media` Infisical folder and injected
+  only into the target process. Credentials must never be written into the repository
+  or bulk-dumped into an agent session.
+
 ---
 
 ## Quick Start: What Should I Set Up?
@@ -12,22 +34,22 @@ Everything you need to know about every provider in OpenMontage — setup instru
 |------|------|----------------|-----------------|
 | 1 | **$0** | Pexels + Pixabay | Stock photos and videos — enough to produce basic videos |
 | 2 | **$0** | Google API key | TTS with 700+ voices (1M chars/month free) + $300 new account credit |
-| 3 | **$0** | ElevenLabs | Premium TTS + music + SFX (10K chars/month free) |
-| 4 | **$0** | Piper (local install) | Fully offline TTS — no API key, no cost, no network |
-| 5 | **~$0.03/image** | fal.ai | FLUX images + Kling/Veo/MiniMax video + Recraft — broad single-key image + video coverage |
-| 6 | **~$0.05/image** | OpenAI | GPT Image 2 images + OpenAI TTS |
-| 7 | **~$0.04/image** | Google Imagen | Imagen 4 images (shares the Google API key) |
-| 8 | **pay-as-you-go** | Kling Official | Official direct Kling video, image, TTS, avatar, and lip-sync API, separate from fal.ai Kling |
-| 9 | **$12/month** | Runway | Gen-4 video — highest quality AI video |
-| 10 | **pay-as-you-go** | HeyGen | Avatar videos, multi-model video gateway |
-| 11 | **pay-as-you-go** | Suno | Full song generation with vocals and lyrics |
+| 3 | **Hosting-dependent** | Separately hosted private ACE-Step | Preferred authenticated music generation; no caller GPU and no external provider fee, but service hosting is separate |
+| 4 | **$0 tier + paid usage** | ElevenLabs | Premium TTS + SFX; music is an explicit approval-gated paid fallback |
+| 5 | **$0** | Piper (local install) | Fully offline TTS — no API key, no cost, no network |
+| 6 | **~$0.03/image** | fal.ai | FLUX images + Kling/Veo/MiniMax video + Recraft — broad single-key image + video coverage |
+| 7 | **~$0.05/image** | OpenAI | GPT Image 2 images + OpenAI TTS |
+| 8 | **~$0.04/image** | Google Imagen | Imagen 4 images (shares the Google API key) |
+| 9 | **pay-as-you-go** | Kling Official | Official direct Kling video, image, TTS, avatar, and lip-sync API, separate from fal.ai Kling |
+| 10 | **$12/month** | Runway | Gen-4 video — highest quality AI video |
+| 11 | **pay-as-you-go** | HeyGen or MuAPI | Explicitly selected remote video generation |
 | 12 | **$0 + GPU** | Local video gen | WAN 2.1, Hunyuan, CogVideo, LTX — free, offline |
 | 13 | **$0 + GPU** | Local Diffusion | Stable Diffusion images — free, offline |
 
 ### Environment Variable Summary
 
 ```bash
-# .env — add your keys here
+# Environment variables — inject from a secret manager in production
 
 # FREE (no cost, ever)
 PEXELS_API_KEY=              # Stock photos + videos
@@ -36,8 +58,8 @@ PIXABAY_API_KEY=             # Stock photos + videos
 # GOOGLE (one key, multiple tools, generous TTS free tier)
 GOOGLE_API_KEY=              # Google TTS + Imagen + Lyria music + Gemini Omni/Veo video
 
-# VOICE + MUSIC
-ELEVENLABS_API_KEY=          # TTS, music, sound effects (10K chars/month free)
+# VOICE
+ELEVENLABS_API_KEY=          # TTS + SFX; music requires explicit paid approval
 OPENAI_API_KEY=              # OpenAI TTS + GPT Image 2 images
 XAI_API_KEY=                 # xAI Grok image generation/editing + Grok video generation
 DOUBAO_SPEECH_API_KEY=       # Volcengine Doubao Speech TTS (strong Mandarin narration)
@@ -55,10 +77,17 @@ FAL_KEY=                     # FLUX, Recraft, Kling, Veo, MiniMax video
 KLING_API_KEY=               # Official Kling video, image, TTS, avatar, lip sync
 KLING_API_BASE_URL=          # Optional; default https://api-singapore.klingai.com
 
+# MUSIC
+ACESTEP_API_URL=             # Private authenticated ACE-Step service URL
+ACESTEP_API_KEY=             # Inject the ACE-Step bearer token at runtime
+SUNO_DISABLED=true           # OpenZeke policy: Suno remains unavailable
+
+
 # VIDEO
-HEYGEN_API_KEY=              # HeyGen avatar video gateway
+HEYGEN_API_KEY=              # HeyGen avatar/image presenter video
 RUNWAY_API_KEY=              # Runway Gen-4 video (direct)
-SUNO_API_KEY=                # Suno music generation
+MUAPI_API_KEY=               # MuAPI video; explicit approval/cost required per call
+MUAPI_CLI=                   # Absolute path to official muapi-cli 0.2.7 (or install `muapi` on PATH); ffprobe is also required
 
 # LOCAL (no keys needed — just GPU + install)
 VIDEO_GEN_LOCAL_ENABLED=     # Set to "true" for local video gen
@@ -226,7 +255,8 @@ No subscription — pure pay-as-you-go, no minimum spend.
 
 > **Premium voice quality.** Best TTS for narration-heavy videos. Also generates music and sound effects.
 
-**Tools unlocked:** `elevenlabs_tts`, `music_gen`
+**Tools unlocked:** `elevenlabs_tts`, `elevenlabs_music`; `music_gen` can route an
+explicitly approved `provider="elevenlabs"` request but never falls back to it.
 **Env var:** `ELEVENLABS_API_KEY`
 
 #### Setup
@@ -234,7 +264,7 @@ No subscription — pure pay-as-you-go, no minimum spend.
 1. Go to [elevenlabs.io](https://elevenlabs.io) and click **Sign up**
 2. Go to **Profile** (bottom-left) > **API Keys**, or visit [elevenlabs.io/app/settings/api-keys](https://elevenlabs.io/app/settings/api-keys)
 3. Click **Create API Key**, name it, copy it
-4. Add to `.env`: `ELEVENLABS_API_KEY=xi_your-key-here`
+4. Store the value as `ELEVENLABS_API_KEY` in your runtime secret manager. OpenZeke injects it from Infisical `/shared/media`; do not commit it to `.env`.
 
 #### Pricing
 
@@ -246,7 +276,9 @@ No subscription — pure pay-as-you-go, no minimum spend.
 | Pro | $99/mo | 500,000 | 96kbps audio, usage analytics |
 | Scale | $330/mo | 2,000,000 | Priority support |
 
-**Free tier:** 10,000 characters/month (roughly 2-3 minutes of narration). API access included. Music generation and sound effects also available on free tier with limited credits.
+**Free tier:** 10,000 characters/month (roughly 2-3 minutes of narration). API
+access is included. Treat music generation as paid usage in OpenZeke regardless
+of account promotions or remaining credits; every call requires explicit approval.
 
 ---
 
@@ -544,9 +576,11 @@ Google TTS offers 700+ voices across 50+ languages. Voice names follow the patte
 
 ---
 
-### HeyGen — Avatar Video Gateway
+### HeyGen — Avatar/Image Presenter Video
 
-> **Multi-model video gateway.** Access VEO, Sora, Runway, Kling, and Seedance through a single API.
+> **Avatar/image presenter video.** OpenMontage uses HeyGen's documented
+> `POST /v3/videos` and `GET /v3/videos/{video_id}` API contract. It does not
+> route VEO, Sora, Runway, Kling, or Seedance through HeyGen.
 
 **Tools unlocked:** `heygen_video`
 **Env var:** `HEYGEN_API_KEY`
@@ -557,56 +591,34 @@ Google TTS offers 700+ voices across 50+ languages. Voice names follow the patte
 2. Navigate to the API section in settings
 3. Generate your API key
 4. Add API balance (prepaid, separate from web plan credits)
-5. Add to `.env`: `HEYGEN_API_KEY=your-key-here`
+5. Make `HEYGEN_API_KEY` available to the target process. OpenZeke stores it in
+   Infisical under `/shared/media` and retrieves that exact key at runtime.
+
+#### Required request contract
+
+- Supply exactly one visual source: `avatar_id`, `reference_image_url`,
+  `reference_image_path`, or `image_asset_id`.
+- Supply exactly one audio source: `script`, `audio_url`, or `audio_asset_id`.
+- Image-based scripted video also requires `voice_id`; avatar-based scripted
+  video may use the avatar's default voice.
+- Every paid request requires `paid_call_approved=true` and a positive finite
+  `expected_cost_usd` authorization ceiling.
+- Automatic paid retries and provider substitution are disabled. The ceiling is
+  never recorded as actual spend when HeyGen does not report cost metadata.
 
 #### Pricing
 
-| Service | Price |
-|---------|-------|
-| Avatar video (Engine III) | $0.017/sec |
-| Avatar video (Engine IV) | $0.10/sec |
-| Prompt to Video | $0.033/sec |
-| Video Translation (Speed) | $0.05/sec |
-| Video Translation (Precision) | $0.10/sec |
-
-**Web plans:**
-
-| Plan | Price | Notes |
-|------|-------|-------|
-| Free | $0 | 1 credit (demo) |
-| Creator | $24/mo | Limited credits |
-| Business | $72/mo | API access, more credits |
-
-**Free tier:** 1 credit on web platform. API is pay-as-you-go with prepaid balance.
+Pricing and included credits vary by account and engine. Review the current
+HeyGen dashboard before setting `expected_cost_usd`; do not rely on a hard-coded
+price table in this repository.
 
 ---
 
-### Suno — AI Music Generation
+### Suno — Disabled in the OpenZeke profile
 
-> **Full songs with vocals and lyrics.** Any genre, up to 8 minutes. Instrumentals or vocal tracks.
-
-**Tools unlocked:** `suno_music`
-**Env var:** `SUNO_API_KEY`
-
-#### Setup
-
-1. Go to [suno.com](https://suno.com) and create a Suno account
-2. For API access, go to [sunoapi.org](https://sunoapi.org) and create an account
-3. Navigate to the dashboard and copy your API key
-4. Add credits (1 credit = $0.005 USD)
-5. Add to `.env`: `SUNO_API_KEY=your-key-here`
-
-#### Pricing
-
-**Suno platform:**
-
-| Plan | Price | Credits | Notes |
-|------|-------|---------|-------|
-| Free | $0 | 50/day | ~10 songs/day, non-commercial only |
-| Pro | $10/mo | 2,500/mo | Commercial license |
-| Premier | $30/mo | 10,000/mo | Commercial license |
-
-**API (via sunoapi.org):** Pay-as-you-go, 1 credit = $0.005. Each generation produces 2 tracks.
+`SUNO_DISABLED=true` is an executable policy, not a setup suggestion. It keeps
+`suno_music` unavailable and blocks execution even if a legacy `SUNO_API_KEY`
+exists. Do not configure, present, or select Suno in this deployment.
 
 ---
 
@@ -880,7 +892,8 @@ These tools require only FFmpeg or Python packages — no GPU, no API key.
 | **Pixabay** | `PIXABAY_API_KEY` | `pixabay_image`, `pixabay_video` | Free |
 | **Piper** | — (install only) | `piper_tts` | Free |
 | **Google** | `GOOGLE_API_KEY` (or `GEMINI_API_KEY`) | `google_tts`, `google_imagen`, `google_music`, `gemini_omni_video`, `veo_video` | Free tier (TTS) + paid |
-| **ElevenLabs** | `ELEVENLABS_API_KEY` | `elevenlabs_tts`, `music_gen` | Free tier + paid |
+| **ACE-Step** | `ACESTEP_API_URL` + `ACESTEP_API_KEY` | `ace_step_music`, default `music_gen` route | No external provider fee; separately hosted service |
+| **ElevenLabs** | `ELEVENLABS_API_KEY` | `elevenlabs_tts`, `elevenlabs_music`, explicit `music_gen` route | Free TTS tier + paid music |
 | **fal.ai** | `FAL_KEY` | `flux_image`, `recraft_image`, `kling_video`, `veo_video`, `minimax_video` | Pay-as-you-go |
 | **Kling Official** | `KLING_API_KEY` | `kling_official_video`, `kling_official_image`, `kling_tts`, `kling_avatar`, `kling_lip_sync` | Pay-as-you-go |
 | **OpenAI** | `OPENAI_API_KEY` | `openai_tts`, `openai_image` | Paid only |
@@ -888,7 +901,8 @@ These tools require only FFmpeg or Python packages — no GPU, no API key.
 | **Runway** | `RUNWAY_API_KEY` | `runway_video` | Free trial + paid |
 | **Higgsfield** | `HIGGSFIELD_API_KEY` + `HIGGSFIELD_API_SECRET` | `higgsfield_video` | Subscription ($15-84/mo) |
 | **HeyGen** | `HEYGEN_API_KEY` | `heygen_video` | Pay-as-you-go |
-| **Suno** | `SUNO_API_KEY` | `suno_music` | Pay-as-you-go |
+| **MuAPI** | `MUAPI_API_KEY` + `muapi-cli` 0.2.7 + `ffprobe` | `muapi_video` | Explicitly approved pay-as-you-go |
+| **Suno** | `SUNO_DISABLED=true` | `suno_music` (unavailable) | Disabled by policy |
 | **Local GPU** | `VIDEO_GEN_LOCAL_ENABLED` | `wan_video`, `hunyuan_video`, `cogvideo_video`, `ltx_video_local` | Free (GPU required) |
 | **Local Diffusion** | — (install only) | `local_diffusion` | Free (GPU required) |
 | **Modal** | `MODAL_LTX2_ENDPOINT_URL` | `ltx_video_modal` | Self-hosted cloud |
@@ -904,7 +918,7 @@ How many providers cover each capability:
 | **Image Generation** | FLUX, Kling Official, Grok, Google Imagen, GPT Image 2, Recraft | Local Diffusion | Pexels, Pixabay (stock) |
 | **Video Generation** | Grok, Kling Official, Kling via fal.ai, Runway, Veo, Gemini Omni, Higgsfield, MiniMax, HeyGen | WAN, Hunyuan, CogVideo, LTX | Pexels, Pixabay (stock) |
 | **Text-to-Speech** | ElevenLabs, Google TTS, Kling Official, OpenAI | Piper | Piper, Google free tier, ElevenLabs free tier |
-| **Music Generation** | ElevenLabs, Suno, Google Lyria | — | ElevenLabs free tier |
+| **Music Generation** | ElevenLabs, Google Lyria, private ACE-Step service | — | ACE-Step has no external provider fee; service hosting is separate |
 | **Post-Production** | — | FFmpeg (compose, stitch, trim, mix, enhance, grade) | All free |
 | **Analysis** | — | WhisperX, Scene Detect, Frame Sampler, CLIP/BLIP-2 | All free |
 | **Enhancement** | — | Upscale, BG Remove, Face Enhance, Face Restore | All free |
@@ -930,4 +944,7 @@ A: Set `VIDEO_GEN_LOCAL_ENABLED=true` and install `diffusers`. You get WAN 2.1, 
 A: For quality → ElevenLabs. For localization (50+ languages) → Google TTS. For budget → Google free tier (1M chars/month). For offline → Piper.
 
 **Q: Do I need all these providers?**
-A: No. Start with what you have. The selector pattern auto-routes to whatever's available. Missing a provider? The system falls through to the next one automatically.
+A: No. Start with what you have. Selectors may rank ordinary interchangeable
+providers, but explicit paid providers are never substituted unilaterally. An
+explicit MuAPI request either runs MuAPI or fails closed, and `music_gen` never
+turns an ACE-Step failure into an automatic ElevenLabs call.

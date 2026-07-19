@@ -1,16 +1,17 @@
 # Music Generation Usage for OpenMontage
 
-> Sources: ElevenLabs Music API documentation, ElevenLabs best practices guide, Artlist BPM
-> guide, existing Layer 3 skills at `.agents/skills/music/` and `.agents/skills/elevenlabs/`
+> Sources: the commissioned private ACE-Step contract, ElevenLabs Music API documentation,
+> Artlist BPM guidance, and the Layer 3 skills at `.agents/skills/acestep/`,
+> `.agents/skills/music/`, and `.agents/skills/elevenlabs/`.
 
 ## Quick Reference Card
 
 ```
-API MODEL:        music_v1
-MIN DURATION:     3,000ms (3s)
-MAX DURATION:     600,000ms (10 min)
+DEFAULT PROVIDER: private ACE-Step through music_gen (10-600s; no external provider fee)
+PAID PROVIDER:    explicit ElevenLabs music_v1 (3-600s; approval required)
+FALLBACK POLICY:  ElevenLabs is never an automatic fallback for ACE-Step
 INSTRUMENTAL:     Always set force_instrumental=true for video background
-COST:             ~$0.05 per 30 seconds
+COST:             ACE-Step reports $0 provider cost; ElevenLabs uses the surfaced plan estimate
 KEY RULE:         Music must be 18-20 dB below narration (see sound-design.md)
 ```
 
@@ -80,6 +81,7 @@ bass, contemplative and focused, background music for technical explanation
 
 ```python
 result = music_gen.execute({
+    "provider": "ace_step",
     "prompt": "Gentle ambient, 90 BPM, background underscore",
     "duration_seconds": 150,  # Match video length
     "output_path": "assets/music/background.mp3"
@@ -110,7 +112,8 @@ For videos longer than the generated track:
    ```
 3. Add a 2-3 second crossfade at loop points in `audio_mixer`
 
-**Better approach:** Generate at the exact video duration. ElevenLabs supports up to 10 minutes per generation.
+**Better approach:** Generate at the exact video duration. Private ACE-Step supports 10-600
+seconds; explicit ElevenLabs supports 3-600 seconds and requires paid approval.
 
 ## Stem Isolation
 
@@ -128,7 +131,7 @@ When using the `music_gen` tool:
 2. **Always set `force_instrumental=true`** — no lyrics under narration
 3. **Include "background" or "underscore"** in every prompt
 4. **Set duration to match video length** — avoid looping when possible
-5. **Budget check** — at $0.05/30s, a 3-minute video costs ~$0.30 for music
+5. **Budget check** — private ACE-Step reports no external provider fee; explicit ElevenLabs must surface its current estimate and approval before execution
 6. **Duck music 18-20 dB below narration** — see `skills/creative/sound-design.md` for ducking rules
 7. **Cut 2-4 kHz on the music bed** in `audio_mixer` to clear the speech intelligibility band
 8. **Test on phone speakers** — if narration disappears behind music, duck more aggressively

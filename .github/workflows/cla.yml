@@ -25,12 +25,12 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           path-to-signatures: ".github/cla-signatures/signatures.json"
-          path-to-document: "https://github.com/calesthio/OpenMontage/blob/main/CLA.md"
+          path-to-document: "${{ github.server_url }}/${{ github.repository }}/blob/main/CLA.md"
           branch: "cla-signatures"
-          allowlist: "calesthio,dependabot[bot],*[bot]"
+          allowlist: "${{ github.repository_owner }},dependabot[bot],*[bot]"
           custom-notsigned-prcomment: >
             Thanks for the contribution! Before we can merge, please read our
-            [Contributor License Agreement](https://github.com/calesthio/OpenMontage/blob/main/CLA.md)
+            [Contributor License Agreement](${{ github.server_url }}/${{ github.repository }}/blob/main/CLA.md)
             and sign by commenting the sentence below. The engine stays open source forever —
             the CLA simply lets the project also offer commercial licensing as it grows.
           custom-pr-sign-comment: "I have read the CLA Document and I hereby sign the CLA"

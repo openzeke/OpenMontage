@@ -173,7 +173,9 @@ PIXABAY_API_KEY=your-key       # 免费库存视频和图像
 UNSPLASH_ACCESS_KEY=your-key   # 免费库存图像
 
 # 音乐:
-SUNO_API_KEY=your-key          # 完整的歌曲、伴奏，涵盖任何流派
+ACESTEP_API_URL=                # 私有 ACE-Step 服务地址
+ACESTEP_API_KEY=                # 私有 ACE-Step Bearer 令牌
+SUNO_DISABLED=true              # 提供商策略禁用 Suno
 
 # 语音与图像:
 ELEVENLABS_API_KEY=your-key    # 顶级 TTS、AI 音乐、音效
@@ -182,8 +184,10 @@ XAI_API_KEY=your-key           # xAI Grok 图像编辑/生成 + Grok 视频生�
 GOOGLE_API_KEY=your-key        # Google Imagen 图像、Google TTS（700+ 种声音）
 
 # 更多视频提供商:
-HEYGEN_API_KEY=your-key        # HeyGen — 汇集 VEO、Sora、Runway、Kling 的统一网关
+HEYGEN_API_KEY=your-key        # HeyGen 虚拟人/图像口播视频
 RUNWAY_API_KEY=your-key        # Runway Gen-4 直连
+MUAPI_API_KEY=your-key         # MuAPI — 每次调用需明确端点、批准、成本和超时
+MUAPI_CLI=                     # 可选：官方 muapi-cli 0.2.7 的绝对路径
 ```
 
 <details>
@@ -374,7 +378,7 @@ OpenMontage 采用 **智能体优先 (agent-first) 的架构**。这里没有代
 OpenMontage/
 ├── tools/              # 48 个 Python 工具（智能体的“手”）
 │   ├── video/          # 13 个视频生成工具 + 合成、拼接、裁剪
-│   ├── audio/          # 4 个 TTS 提供商 + Suno/ElevenLabs 音乐、混合、增强
+│   ├── audio/          # 4 个 TTS 提供商 + ACE-Step/显式 ElevenLabs 音乐、混合、增强
 │   ├── graphics/       # 9 个图像/图形生成工具 + 图表、代码片段、数学动画
 │   ├── enhancement/    # 放大、背景移除、面部增强、色彩调色
 │   ├── analysis/       # 转录、场景检测、帧采样
@@ -412,17 +416,19 @@ OpenMontage/
 > **包含定价与免费额度的完整设置指南：** [`docs/PROVIDERS.md`](docs/PROVIDERS.md)
 
 <details>
-<summary><strong>视频生成 — 14 家提供商</strong></summary>
+<summary><strong>视频生成 — 16 家提供商</strong></summary>
 
 | 提供商 | 类型 | 备注 |
 |----------|------|-------|
-| **Kling** | 云端 API | 高质量，速度快 |
+| **Kling (fal.ai)** | 云端 API | 高质量，通过 fal.ai 网关快速生成 |
+| **Kling Official** | 云端 API | 官方直连接口，使用独立的 `kling_official` 提供商 |
 | **Runway Gen-4** | 云端 API | 电影级质量，Gen-3 Alpha Turbo / Gen-4 Turbo / Gen-4 Aleph |
 | **Google Veo 3** | 云端 API | 长篇幅，电影级。通过 fal.ai 或 HeyGen 接入。 |
 | **Grok Imagine Video** | 云端 API | 强大的基于参考图的视频和 xAI 原生短视频生成 |
 | **Higgsfield** | 云端 API | 带 Soul ID 以实现角色一致性的多模型编排器 |
 | **MiniMax** | 云端 API | 极具成本效益 |
-| **HeyGen** | 云端 API | 多模型网关 |
+| **HeyGen** | 云端 API | 通过官方 v3 API 生成虚拟人/图片讲解视频 |
+| **MuAPI** | 云端 API | 通过官方 muapi-cli 0.2.7 明确选择端点；必须提供批准、成本和超时 |
 | **WAN 2.1** | 本地 GPU | 免费，提供 1.3B 和 14B 版本 |
 | **Hunyuan (混元)** | 本地 GPU | 免费，高质量 |
 | **CogVideo** | 本地 GPU | 免费，提供 2B 和 5B 版本 |
@@ -470,7 +476,7 @@ OpenMontage/
 
 | 提供商 | 类型 | 备注 |
 |----------|------|-------|
-| **Suno AI** | 云端 API | 生成带人声、歌词的完整歌曲，涵盖所有流派。长达 8 分钟。 |
+| **ACE-Step 1.5** | 私有 HTTP API | 默认音乐生成；支持纯音乐或使用明确歌词生成歌曲 |
 | **ElevenLabs Music** | 云端 API | AI 音乐生成 |
 | **ElevenLabs SFX** | 云端 API | 音效生成 |
 

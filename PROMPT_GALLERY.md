@@ -160,7 +160,7 @@ These use the HyperFrames composition runtime — HTML + CSS + GSAP rendered det
 
 ## Full Setup Prompts (~$1-$3)
 
-With video generation (Veo, Kling, Runway) + premium TTS (ElevenLabs) + music (Suno). These produce broadcast-quality content.
+With video generation (Veo, Kling, Runway) + premium TTS (ElevenLabs) + music (ACE-Step or explicitly approved ElevenLabs). These produce broadcast-quality content.
 
 ### Cinematic Trailer
 
@@ -174,7 +174,7 @@ With video generation (Veo, Kling, Runway) + premium TTS (ElevenLabs) + music (S
 
 > "Make a 90-second animated explainer about quantum computing for middle school students. Use a fun narrator voice, custom soundtrack, and AI-generated visuals of qubits and quantum gates."
 
-**What you get:** Full production: ElevenLabs narration, FLUX visuals, Suno soundtrack, Remotion composition with animated charts and text overlays.
+**What you get:** Full production: ElevenLabs narration, FLUX visuals, ACE-Step soundtrack, Remotion composition with animated charts and text overlays.
 
 **Estimated time:** 20-30 minutes | **Cost:** ~$2.00
 

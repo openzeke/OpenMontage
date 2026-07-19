@@ -45,7 +45,7 @@ OpenMontage/
 │   ├── tool_registry.py    # Auto-discovery singleton registry
 │   ├── cost_tracker.py     # Budget governance (estimate → reserve → reconcile)
 │   ├── analysis/           # Transcription, scene detection, frame sampling, video understanding
-│   ├── audio/              # TTS (ElevenLabs, OpenAI, Piper), music gen, mixing, enhancement
+│   ├── audio/              # TTS; ACE-first music selection with explicit ElevenLabs; mixing and enhancement
 │   ├── avatar/             # Talking head animation, lip sync
 │   ├── enhancement/        # Upscale, bg removal, face enhance/restore, color grading
 │   ├── graphics/           # Image gen (FLUX, GPT Image, Recraft, local diffusion), stock, diagrams, code snippets, math animation
@@ -152,7 +152,7 @@ Selectors route based on: user preference when explicitly set, then scored ranki
 
 **Analysis (4):** transcriber (WhisperX), scene_detect, frame_sampler, video_understand (CLIP/BLIP-2)
 
-**Audio (8):** elevenlabs_tts, google_tts, openai_tts, piper_tts, tts_selector, music_gen, audio_mixer, audio_enhance
+**Audio (18):** ace_step_music, elevenlabs_music, music_gen, suno_music (policy-disabled), google_music, freesound_music, pixabay_music, music_library, elevenlabs_tts, google_tts, openai_tts, piper_tts, kling_tts, dashscope_tts, doubao_tts, tts_selector, audio_mixer, audio_enhance
 
 **Avatar (2):** talking_head (SadTalker/MuseTalk), lip_sync (Wav2Lip)
 
@@ -382,16 +382,21 @@ All config is validated via Pydantic models in `lib/config_model.py`.
 
 | Variable | Used By | Purpose |
 |----------|---------|---------|
-| `ELEVENLABS_API_KEY` | elevenlabs_tts, music_gen | TTS, music, sound effects |
+| `ACESTEP_API_URL` | ace_step_music, music_gen | Separately hosted private ACE-Step service endpoint; default music route |
+| `ACESTEP_API_KEY` | ace_step_music, music_gen | Bearer credential for the default private ACE-Step music route |
+| `ELEVENLABS_API_KEY` | elevenlabs_tts, elevenlabs_music, music_gen (explicit route) | TTS plus explicitly selected and approved paid music |
+| `SUNO_DISABLED` | suno_music | Hard policy-disable marker; Suno remains unavailable regardless of keys |
 | `OPENAI_API_KEY` | openai_tts, openai_image | TTS fallback, GPT Image 2 |
 | `XAI_API_KEY` | grok_image, grok_video | Grok image editing/generation, Grok video generation |
 | `FAL_KEY` | flux_image, kling_video, veo_video, minimax_video, recraft_image | fal.ai hosted models (FLUX, Veo, Kling, MiniMax, Recraft) |
 | `KLING_API_KEY` | kling_official_video, kling_official_image, kling_tts, kling_avatar, kling_lip_sync | Official Kling direct API for video, image, TTS, avatar, and lip sync |
 | `KLING_API_BASE_URL` | kling_official_video, kling_official_image, kling_tts, kling_avatar, kling_lip_sync | Optional official Kling API endpoint override |
-| `HEYGEN_API_KEY` | heygen_video | Multi-provider video generation |
+| `HEYGEN_API_KEY` | heygen_video | HeyGen avatar/image presenter video generation |
 | `PEXELS_API_KEY` | pexels_image, pexels_video | Stock media |
 | `PIXABAY_API_KEY` | pixabay_image, pixabay_video | Stock media |
-| `GOOGLE_API_KEY` | google_imagen, google_tts | Google Imagen images, Google Cloud TTS |
+| `GOOGLE_API_KEY` | google_imagen, google_tts, google_music | Google Imagen images, Google Cloud TTS, Google Lyria music |
+| `MUAPI_API_KEY` | muapi_video | Explicitly approved MuAPI video generation |
+| `MUAPI_CLI` | muapi_video | Optional absolute path to commissioned official muapi-cli 0.2.7; ffprobe is also required |
 | `RUNWAY_API_KEY` | runway_video | Runway Gen-3/Gen-4 direct |
 | `HIGGSFIELD_API_KEY` + `HIGGSFIELD_API_SECRET` | higgsfield_video | Higgsfield multi-model video |
 | `MODAL_LTX2_ENDPOINT_URL` | ltx_video_modal | Self-hosted LTX-2 |

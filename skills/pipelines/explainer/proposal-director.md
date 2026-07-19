@@ -381,7 +381,7 @@ MUSIC PLAN
 │   ├── cosmic_interstellar_space.mp3 (3:13) — ambient, cosmic
 │   ├── cinematic_epic.mp3 (2:45) — dramatic, building
 │   └── lofi_beat.mp3 (4:00) — chill, electronic
-├── AI generation: music_gen (ElevenLabs) — UNAVAILABLE (plan limit)
+├── AI generation: music_gen (private ACE-Step default) — UNAVAILABLE (service readiness)
 └── Recommendation: Use "cosmic_interstellar_space.mp3" from your library
     OR provide a different track before asset generation
 

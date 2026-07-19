@@ -59,11 +59,14 @@ class ToolRegistry:
         self._tools: dict[str, BaseTool] = {}
         self._discovered_packages: set[str] = set()
 
-    def register(self, tool: BaseTool) -> None:
+    def register(self, tool: BaseTool) -> bool:
         """Register a tool instance."""
         if not tool.name:
             raise ValueError("Tool must have a non-empty name")
+        if tool.is_policy_disabled():
+            return False
         self._tools[tool.name] = tool
+        return True
 
     def clear(self) -> None:
         """Clear registered tools and discovery state."""
@@ -79,8 +82,8 @@ class ToolRegistry:
             if cls.__module__ != module.__name__ or inspect.isabstract(cls):
                 continue
             tool = cls()
-            self.register(tool)
-            registered.append(tool.name)
+            if self.register(tool):
+                registered.append(tool.name)
         return registered
 
     @staticmethod
@@ -336,8 +339,8 @@ class ToolRegistry:
             ...
           ],
           "setup_offers": [
-             {"capability": "music_generation", "tool": "suno_music",
-              "install_instructions": "Add SUNO_API_KEY to .env"},
+             {"capability": "music_generation", "tool": "music_gen",
+              "install_instructions": "Configure the commissioned ACE-Step service"},
              ...
           ],
           "runtime_warnings": [

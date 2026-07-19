@@ -293,6 +293,10 @@ class BaseTool(ABC):
 
     # ---- Status reporting ----
 
+    def is_policy_disabled(self) -> bool:
+        """Return true when deployment policy excludes this tool from discovery."""
+        return False
+
     def get_status(self) -> ToolStatus:
         """Check if this tool's dependencies are satisfied."""
         try:
