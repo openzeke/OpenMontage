@@ -1,54 +1,34 @@
-// tts.mjs — multi-provider TTS for the media audio engine. The provider chain,
-// auto-detected from env, is the one documented in ../SKILL.md:
+// tts.mjs — governed TTS for the media audio engine.
 //
-//   1. HeyGen (Starfish)  — $HEYGEN_API_KEY / $HYPERFRAMES_API_KEY / ~/.heygen.
-//        Direct v3 REST (NOT `hyperframes tts`, which in the published build is
-//        Kokoro-only and silently ignores a HeyGen key). Returns word_timestamps
-//        in the same call, so no separate transcribe pass.
-//   2. ElevenLabs         — $ELEVENLABS_API_KEY + `pip install elevenlabs`. No
-//        word timings → caller chains transcribeWav().
-//   3. Kokoro-82M (local) — always available, via the published `hyperframes tts`
-//        CLI. No word timings → caller chains transcribeWav().
-//
-// "HeyGen available" is decided by CREDENTIAL presence (heygenCredential), never
-// by the CLI — see the note above.
+// Kokoro is the local default. ElevenLabs is available only when the caller
+// explicitly approves a paid call and its credential/package are present.
 
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
-import { heygenAuthHeaders, heygenCredential, heygenJSON } from "./heygen.mjs";
+import { join } from "node:path";
 
 // ── provider detection ────────────────────────────────────────────────────────
-export function heygenAvailable() {
-  return heygenCredential() !== null;
-}
 export function elevenlabsAvailable() {
   if (!process.env.ELEVENLABS_API_KEY) return false;
   const r = spawnSync("python3", ["-c", "import elevenlabs"], { stdio: "ignore" });
   return r.status === 0;
 }
 
-// First available provider wins; an explicit choice is honored (and validated).
-export function pickProvider(userProvider) {
+export function pickProvider(userProvider, { paidCallApproved = false } = {}) {
   if (userProvider) {
-    if (!["heygen", "elevenlabs", "kokoro"].includes(userProvider))
-      throw new Error(`invalid provider "${userProvider}" (heygen | elevenlabs | kokoro)`);
-    if (userProvider === "heygen" && !heygenAvailable())
-      throw new Error(
-        "provider=heygen but no HeyGen credentials (set $HEYGEN_API_KEY or run `npx hyperframes auth login`)",
-      );
-    if (userProvider === "elevenlabs" && !process.env.ELEVENLABS_API_KEY)
-      throw new Error("provider=elevenlabs but $ELEVENLABS_API_KEY is not set");
+    if (!["elevenlabs", "kokoro"].includes(userProvider))
+      throw new Error(`invalid provider "${userProvider}" (elevenlabs | kokoro)`);
+    if (userProvider === "elevenlabs" && !paidCallApproved)
+      throw new Error("provider=elevenlabs requires paid_call_approved=true");
+    if (userProvider === "elevenlabs" && !elevenlabsAvailable())
+      throw new Error("provider=elevenlabs is unavailable");
     return userProvider;
   }
-  return heygenAvailable() ? "heygen" : elevenlabsAvailable() ? "elevenlabs" : "kokoro";
+  return paidCallApproved && elevenlabsAvailable() ? "elevenlabs" : "kokoro";
 }
 
 // ── voice resolution ──────────────────────────────────────────────────────────
-// HeyGen /v3/voices/speech only accepts STARFISH voice_ids; auto-pick the first
-// English public starfish voice when none is pinned. ElevenLabs/Kokoro have
-// their own defaults.
 export async function resolveVoiceId({ provider, userVoice, lang = "en" }) {
   if (userVoice) return userVoice;
   if (provider === "elevenlabs") return "21m00Tcm4TlvDq8ikWAM"; // Rachel
@@ -56,18 +36,7 @@ export async function resolveVoiceId({ provider, userVoice, lang = "en" }) {
     if (lang === "en") return "am_michael";
     throw new Error("Kokoro non-English needs an explicit --voice (see references/tts.md)");
   }
-  // heygen — pin a fixed English default so the choice is deterministic. The old
-  // "first English voice the API returns" drifts whenever HeyGen re-sorts the
-  // public catalog. Marcia (mature, low female). Override with --voice / request.voice.
-  if (lang === "en") return "05f19352e8f74b0392a8f411eba40de1"; // Marcia · English · female
-  // Non-English: no fixed default — fall back to the first matching catalog voice.
-  const payload = await heygenJSON(`/voices?engine=starfish&type=public&limit=50`, {
-    headers: heygenAuthHeaders(),
-  });
-  const voices = payload.data ?? payload.voices ?? [];
-  const pick = voices.find((v) => v.language === "English") ?? voices[0];
-  if (!pick) throw new Error("no public starfish voice to default to — pass --voice");
-  return pick.voice_id;
+  throw new Error(`unsupported TTS provider "${provider}"`);
 }
 
 // ── helpers ─────────────────────────────────────────────────────────────────
@@ -93,21 +62,6 @@ function spawnP(cmd, args, opts) {
   });
 }
 
-// mp3/whatever bytes → wav 44.1k mono at destWav (ffmpeg detects true format).
-function transcodeToWav(bytes, destWav) {
-  const td = mkdtempSync(join(tmpdir(), "hf-tts-"));
-  const tmp = join(td, "a.mp3");
-  writeFileSync(tmp, bytes);
-  mkdirSync(dirname(destWav), { recursive: true });
-  const ff = spawnSync(
-    "ffmpeg",
-    ["-y", "-loglevel", "error", "-i", tmp, "-ar", "44100", "-ac", "1", destWav],
-    { stdio: "ignore" },
-  );
-  rmSync(td, { recursive: true, force: true });
-  return ff.status === 0 && existsSync(destWav);
-}
-
 const ELEVENLABS_PY = `
 import os, sys
 from elevenlabs.client import ElevenLabs
@@ -122,9 +76,8 @@ save(audio, sys.argv[3])
 `;
 
 // ── synthesize one line ───────────────────────────────────────────────────────
-// Writes wav at wavAbs. Returns { ok, words } — words is the raw
-// [{text,start,end}] array for HeyGen (native), or null for ElevenLabs/Kokoro
-// (caller must transcribeWav). Never throws; failures return { ok:false }.
+// Writes wav at wavAbs. Returns { ok, words:null }; the caller transcribes the
+// result for timing. Provider failures return { ok:false }.
 export async function synthesizeOne({
   provider,
   text,
@@ -133,9 +86,10 @@ export async function synthesizeOne({
   speed = 1.0,
   wavAbs,
   hyperframesDir,
+  paidCallApproved = false,
 }) {
-  if (provider === "heygen") return synthesizeHeygen({ text, voiceId, lang, speed, wavAbs });
   if (provider === "elevenlabs") {
+    if (!paidCallApproved) return { ok: false, words: null };
     const r = await spawnP(
       "python3",
       ["-c", ELEVENLABS_PY, writeTmpText(text), voiceId, wavAbs],
@@ -151,41 +105,7 @@ export async function synthesizeOne({
   return { ok: r.status === 0 && existsSync(wavAbs), words: null };
 }
 
-async function synthesizeHeygen({ text, voiceId, lang, speed, wavAbs }) {
-  try {
-    const body = { text, voice_id: voiceId, speed };
-    if (lang !== "en") body.language = lang;
-    const payload = await heygenJSON(`/voices/speech`, {
-      method: "POST",
-      headers: heygenAuthHeaders(),
-      body,
-    });
-    const inner = payload.data ?? payload;
-    if (!inner.audio_url) return { ok: false, words: null };
-    const res = await fetch(inner.audio_url);
-    if (!res.ok) return { ok: false, words: null };
-    const bytes = Buffer.from(await res.arrayBuffer());
-    // .wav output → transcode to 44.1k mono; .mp3 → raw bytes (no ffmpeg). The
-    // engine always asks for .wav; the standalone heygen-tts CLI may ask for .mp3.
-    if (wavAbs.endsWith(".wav")) {
-      if (!transcodeToWav(bytes, wavAbs)) return { ok: false, words: null };
-    } else {
-      mkdirSync(dirname(wavAbs), { recursive: true });
-      writeFileSync(wavAbs, bytes);
-    }
-    const words = Array.isArray(inner.word_timestamps)
-      ? inner.word_timestamps
-          .filter((w) => w && typeof w.word === "string" && isFinite(w.start) && isFinite(w.end))
-          .filter((w) => !/^<.*>$/.test(w.word.trim())) // drop <start>/<end> sentinels
-          .map((w) => ({ text: w.word, start: w.start, end: w.end }))
-      : [];
-    return { ok: true, words };
-  } catch {
-    return { ok: false, words: null };
-  }
-}
-
-// ElevenLabs/Kokoro have no word timings — run Whisper over the wav. Returns the
+// TTS providers have no word timings here — run Whisper over the wav. Returns the
 // flat [{id,text,start,end}] word array, or null. Each call uses a throwaway
 // --dir so parallel scenes don't collide on transcript.json.
 export async function transcribeWav({ wavRel, lang = "en", hyperframesDir }) {

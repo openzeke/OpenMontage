@@ -2,13 +2,13 @@
 """Generate BGM using Google Lyria RealTime API.
 
 Usage:
-    python lyria-recipe.py --output <path> --duration <seconds> [tuning flags]
+    python lyria-recipe.py --paid-call-approved --output <path> --duration <seconds> [tuning flags]
 
 Requires:
     $GOOGLE_API_KEY or $GEMINI_API_KEY environment variable (treated as aliases).
-    pip install google-genai python-dotenv. audio.mjs Step 4b installs these on
-    demand when a key is set but google.genai is not importable; if that install
-    fails it falls back to local MusicGen rather than leaving the video with no BGM.
+    pip install google-genai python-dotenv. After explicit paid-call approval,
+    audio.mjs installs these on demand when a key is set but google.genai is not
+    importable; if that install fails it falls back to local MusicGen.
 """
 
 from __future__ import annotations
@@ -30,6 +30,11 @@ def parse_args() -> argparse.Namespace:
     p = argparse.ArgumentParser(description="Generate BGM via Google Lyria RealTime.")
     p.add_argument("--output", required=True, help="Output WAV path.")
     p.add_argument("--duration", type=float, required=True, help="Target duration in seconds.")
+    p.add_argument(
+        "--paid-call-approved",
+        action="store_true",
+        help="Confirm explicit approval for this paid provider call.",
+    )
     p.add_argument("--prompt", default=DEFAULT_PROMPT, help="Mood / instrumentation prompt.")
     p.add_argument("--negative-prompt", default=None, help="Styles to exclude (optional).")
     p.add_argument("--bpm", type=int, default=110)
@@ -44,6 +49,9 @@ def parse_args() -> argparse.Namespace:
 
 
 async def generate_bgm(args: argparse.Namespace) -> dict:
+    if getattr(args, "paid_call_approved", False) is not True:
+        raise RuntimeError("Lyria requires --paid-call-approved.")
+
     from google import genai
     from google.genai import types
 

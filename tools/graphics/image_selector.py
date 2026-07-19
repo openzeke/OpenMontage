@@ -182,7 +182,8 @@ class ImageSelector(BaseTool):
         """Auto-discover image generation providers from the registry."""
         from tools.tool_registry import registry
         registry.ensure_discovered()
-        return [t for t in registry.get_by_capability("image_generation")
+        return [t for t in registry.get_by_capability(
+                    "image_generation", include_explicit_only=True)
                 if t.name != self.name]
 
     @property

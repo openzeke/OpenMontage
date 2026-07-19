@@ -136,7 +136,8 @@ class TTSSelector(BaseTool):
         """Auto-discover TTS providers from the registry."""
         from tools.tool_registry import registry
         registry.ensure_discovered()
-        return [t for t in registry.get_by_capability("tts")
+        return [t for t in registry.get_by_capability(
+                    "tts", include_explicit_only=True)
                 if t.name != self.name]
 
     @property

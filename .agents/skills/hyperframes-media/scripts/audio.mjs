@@ -6,16 +6,16 @@
 //
 //   node <MEDIA_DIR>/scripts/audio.mjs --request ./audio_request.json --hyperframes . --out ./audio_meta.json
 //
-// The three capabilities degrade on ONE switch — whether HeyGen is configured
-// (credential present, NOT the CLI). This mirrors the table in ../SKILL.md:
+// The three capabilities use governed/local routes:
 //
-//   TTS : HeyGen REST → ElevenLabs → Kokoro (CLI)
-//   BGM : HeyGen retrieve  → (no credential) Lyria/MusicGen generate
-//   SFX : HeyGen retrieve  → (no credential) bundled 21-file library
+//   TTS : Kokoro by default; ElevenLabs only with explicit paid approval
+//   BGM : MusicGen by default; Lyria only with explicit paid approval
+//   SFX : bundled 21-file library
 //
 // ── audio_request.json (input) ────────────────────────────────────────────────
 //   {
-//     "provider": "auto",          // auto|heygen|elevenlabs|kokoro (override: --provider)
+//     "provider": "auto",          // auto|elevenlabs|kokoro (override: --provider)
+//     "paid_call_approved": false,  // required for ElevenLabs or Lyria
 //     "lang": "en", "speed": 1.0,
 //     "lines": [                   // one TTS unit each; id joins back to the caller's model
 //       { "id": "01", "text": "...", "sfx": ["whoosh", "ui click"] }
@@ -42,7 +42,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { heygenAuthHeaders, heygenCredential, loadEnvFromDir } from "./lib/heygen.mjs";
+import { loadEnvFromDir } from "./lib/env.mjs";
 import {
   ffprobeDuration,
   pickProvider,
@@ -51,7 +51,7 @@ import {
   transcribeWav,
   withWordIds,
 } from "./lib/tts.mjs";
-import { generateBgmDetached, inferBgmPrompt, retrieveBgm } from "./lib/bgm.mjs";
+import { generateBgmDetached, inferBgmPrompt } from "./lib/bgm.mjs";
 import { resolveSfx } from "./lib/sfx.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -86,6 +86,7 @@ const voiceOverride = flag("voice", null);
 const speedOverride = flag("speed", null);
 const langOverride = flag("lang", null);
 const seedSeconds = Number(flag("seed-seconds", "28")) || 28;
+const paidCallApproved = has("paid-call-approved");
 
 if (!existsSync(requestPath)) die(`audio_request.json not found at ${requestPath}`);
 let request;
@@ -98,10 +99,8 @@ const lines = Array.isArray(request.lines) ? request.lines : [];
 const lang = langOverride || request.lang || "en";
 const speed = Number(speedOverride ?? request.speed ?? 1.0) || 1.0;
 
-// ── env + HeyGen availability (the single switch) ─────────────────────────────
 loadEnvFromDir(hyperframesDir);
-const heygenOK = heygenCredential() !== null;
-const headers = heygenOK ? heygenAuthHeaders() : null;
+const approved = paidCallApproved || request.paid_call_approved === true;
 
 // ── merge base: preserve sections not selected by --only ──────────────────────
 const prev = existsSync(outPath) ? JSON.parse(readFileSync(outPath, "utf8")) : {};
@@ -115,6 +114,7 @@ if (only.has("tts") && lines.length) {
   try {
     ttsProvider = pickProvider(
       providerOverride || (request.provider === "auto" ? null : request.provider),
+      { paidCallApproved: approved },
     );
   } catch (e) {
     die(e.message);
@@ -142,12 +142,13 @@ if (only.has("tts") && lines.length) {
       speed,
       wavAbs: abs,
       hyperframesDir,
+      paidCallApproved: approved,
     });
     if (!ok) {
       anomalies.push(`line ${id}: TTS failed — omitted`);
       return null;
     }
-    let wordArr = words; // heygen: native; else transcribe
+    let wordArr = words;
     if (!wordArr) wordArr = await transcribeWav({ wavRel: rel, lang, hyperframesDir });
     const dur = ffprobeDuration(abs);
     if (!isFinite(dur) || dur <= 0) {
@@ -179,35 +180,18 @@ const bgmFields = {
 if (only.has("bgm")) {
   bgm = null;
   Object.keys(bgmFields).forEach((k) => (bgmFields[k] = k === "bgm_pending" ? false : null));
-  // Mode resolution. An EXPLICIT mode (flag or request.bgm.mode) is strict:
-  // "retrieve" means retrieve-or-nothing — it never silently starts a detached
-  // generate (a caller with no wait-bgm step, e.g. product-launch, must not get
-  // a pending job it can't await). Only the UNSET/auto default picks generate
-  // when HeyGen is absent.
   const explicitMode = bgmModeOverride || request.bgm?.mode || null;
-  let mode = noBgm ? "none" : explicitMode || (heygenOK ? "retrieve" : "generate");
-  if (mode === "retrieve" && !heygenOK) {
-    anomalies.push(
-      "bgm: retrieve requires a HeyGen credential — skipped (no generate fallback for an explicit retrieve)",
-    );
+  let mode = noBgm ? "none" : explicitMode || "generate";
+  if (mode === "retrieve") {
+    anomalies.push("bgm: retrieve mode is retired — skipped");
+    mode = "none";
+  } else if (!["generate", "none"].includes(mode)) {
+    anomalies.push(`bgm: invalid mode "${mode}" — skipped`);
     mode = "none";
   }
 
   if (mode === "none") {
     console.error(`· bgm: disabled`);
-  } else if (mode === "retrieve") {
-    try {
-      bgm = await retrieveBgm({ query: request.bgm?.query, headers, hyperframesDir, hasVoice });
-      if (bgm) {
-        bgmFields.bgm_provider = "heygen";
-        bgmFields.bgm_mode = "retrieve";
-        console.error(`  bgm: ${bgm.path} (retrieve "${bgm.query}")`);
-      } else {
-        anomalies.push(`bgm: no music match for "${request.bgm?.query ?? ""}" — skipped`);
-      }
-    } catch (e) {
-      anomalies.push(`bgm retrieve failed: ${e.message} — skipped`);
-    }
   } else {
     // generate
     const prompt = inferBgmPrompt({
@@ -223,6 +207,7 @@ if (only.has("bgm")) {
       lyriaRecipe: existsSync(lyriaRecipe) ? lyriaRecipe : null,
       seedSeconds,
       hasVoice,
+      paidCallApproved: approved,
     });
     if (gen.disabled) {
       anomalies.push(`bgm: ${gen.reason}`);
@@ -249,11 +234,11 @@ if (only.has("sfx")) {
       .map((name) => ({ id: String(l.id), name: String(name).trim() }))
       .filter((c) => c.name),
   );
-  const res = await resolveSfx({ cues, heygenOK, headers, hyperframesDir, sfxLibDir });
+  const res = await resolveSfx({ cues, hyperframesDir, sfxLibDir });
   sfx = res.sfx;
   anomalies.push(...res.anomalies);
   console.error(
-    `· sfx: ${sfx.length} cue(s) resolved (${heygenOK ? "heygen retrieval" : "bundled library"})`,
+    `· sfx: ${sfx.length} cue(s) resolved (bundled library)`,
   );
 }
 
@@ -271,7 +256,7 @@ mkdirSync(dirname(outPath), { recursive: true });
 writeFileSync(outPath, JSON.stringify(meta, null, 2));
 
 console.log(`✓ audio engine → ${outPath}`);
-console.log(`  heygen: ${heygenOK ? "yes" : "no"}  ·  ran: ${[...only].join(",")}`);
+console.log(`  ran: ${[...only].join(",")}`);
 console.log(
   `  voices: ${voices.length}  ·  bgm: ${bgm ? `${bgmFields.bgm_provider}${bgmFields.bgm_pending ? " (pending)" : ""}` : "none"}  ·  sfx: ${sfx.length}`,
 );

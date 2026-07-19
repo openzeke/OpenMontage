@@ -129,7 +129,7 @@ class ScreenCaptureSelector(BaseTool):
         """Auto-discover screen_capture providers from the registry."""
         from tools.tool_registry import registry
         registry.ensure_discovered()
-        tools = registry.get_by_capability("screen_capture")
+        tools = registry.get_by_capability("screen_capture", include_explicit_only=True)
         return {t.provider: t for t in tools if t.name != self.name}
 
     @property

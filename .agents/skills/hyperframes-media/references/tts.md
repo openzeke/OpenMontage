@@ -6,18 +6,21 @@
 2. Otherwise use local Kokoro.
 3. HeyGen TTS is unavailable; do not authenticate or call it directly.
 
-```bash
-# Local, deterministic route
-npx hyperframes tts "Welcome to HyperFrames" \
-  --provider kokoro \
-  --voice af_heart \
-  -o narration.wav
+```json
+{
+  "provider": "kokoro",
+  "paid_call_approved": false,
+  "voice": "af_heart",
+  "lines": [{"id": "narration", "text": "Welcome to HyperFrames"}]
+}
+```
 
-# Paid route, only after approval
-npx hyperframes tts "Welcome to HyperFrames" \
-  --provider elevenlabs \
-  --voice <approved-voice-id> \
-  -o narration.wav
+For approved ElevenLabs, pin `provider: elevenlabs`, the approved voice ID, and
+`paid_call_approved: true`. Then run only the shared boundary:
+
+```bash
+node <MEDIA_DIR>/scripts/audio.mjs --request ./audio_request.json \
+  --hyperframes . --out ./audio_meta.json --only tts
 ```
 
 ElevenLabs and Kokoro do not provide the engine's flat word timestamps. Run the

@@ -209,6 +209,25 @@ def _instrument_execute(fn: Callable) -> Callable:
             project_dir = infer_project_dir(inputs)
         if project_dir is not None:
             cost = getattr(result, "cost_usd", None)
+            data = getattr(result, "data", None)
+            receipt: dict[str, Any] = {}
+            if isinstance(data, dict):
+                for key in (
+                    "submission_state",
+                    "job_state",
+                    "billing_state",
+                    "cost_reported",
+                    "actual_cost_usd",
+                    "retry_safe",
+                    "video_id",
+                    "job_id",
+                    "request_id",
+                ):
+                    if key not in data:
+                        continue
+                    value = data.get(key)
+                    if value is None or isinstance(value, (str, bool, int, float)):
+                        receipt[key] = value[:200] if isinstance(value, str) else value
             emit_event(project_dir, {
                 **base, "event": "finish",
                 "output_path": str(output_path) if output_path else None,
@@ -216,6 +235,7 @@ def _instrument_execute(fn: Callable) -> Callable:
                 # NOTE: 0.0 is meaningful (ran for free) — only None is dropped.
                 "cost_usd": cost if isinstance(cost, (int, float)) else None,
                 "duration_s": round(time.monotonic() - started, 2),
+                **receipt,
             })
         return result
 
@@ -259,6 +279,7 @@ class BaseTool(ABC):
     best_for: list[str] = []
     not_good_for: list[str] = []
     provider_matrix: dict[str, Any] = {}
+    catalog_visible: bool = True
 
     # --- Resource & retry ---
     resource_profile: ResourceProfile = ResourceProfile()

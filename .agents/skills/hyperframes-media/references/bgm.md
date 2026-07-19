@@ -2,7 +2,7 @@
 
 HyperFrames generates one local music bed per composition:
 
-1. Lyria when a Google key and `google-genai` are explicitly configured.
+1. Lyria only after explicit paid-call approval and when a Google key and `google-genai` are configured.
 2. MusicGen local fallback otherwise.
 
 HeyGen catalog retrieval is unavailable. An explicit `bgm.mode: retrieve`

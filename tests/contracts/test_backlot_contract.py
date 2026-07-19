@@ -185,6 +185,45 @@ class TestBaseToolInstrumentation:
         assert events[1]["success"] is True
         assert events[1]["cost_usd"] == 0.05
 
+    def test_finish_event_preserves_safe_provider_receipt_state(self, tmp_path, monkeypatch):
+        import lib.events as events_mod
+        monkeypatch.setattr(events_mod, "PROJECTS_DIR", tmp_path)
+
+        from tools.base_tool import BaseTool, ToolResult
+
+        class ReceiptTool(BaseTool):
+            name = "receipt_tool"
+
+            def execute(self, inputs):
+                return ToolResult(
+                    success=False,
+                    cost_usd=None,
+                    data={
+                        "submission_state": "accepted",
+                        "job_state": "completed",
+                        "billing_state": "unknown",
+                        "cost_reported": False,
+                        "actual_cost_usd": None,
+                        "retry_safe": False,
+                        "video_id": "video-123",
+                        "provider_payload": "must-not-leak",
+                    },
+                )
+
+        project = tmp_path / "proj-receipt"
+        project.mkdir()
+        ReceiptTool().execute({"output_path": str(project / "clip.mp4")})
+
+        finish = read_events(project)[-1]
+        assert finish["submission_state"] == "accepted"
+        assert finish["job_state"] == "completed"
+        assert finish["billing_state"] == "unknown"
+        assert finish["cost_reported"] is False
+        assert "actual_cost_usd" not in finish
+        assert finish["retry_safe"] is False
+        assert finish["video_id"] == "video-123"
+        assert "provider_payload" not in finish
+
     def test_execute_emits_error_event_and_reraises(self, tmp_path, monkeypatch):
         import lib.events as events_mod
         monkeypatch.setattr(events_mod, "PROJECTS_DIR", tmp_path)

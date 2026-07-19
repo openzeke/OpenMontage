@@ -83,7 +83,8 @@ class ToolRegistry:
                 continue
             tool = cls()
             if self.register(tool):
-                registered.append(tool.name)
+                if tool.catalog_visible:
+                    registered.append(tool.name)
         return registered
 
     @staticmethod
@@ -145,25 +146,39 @@ class ToolRegistry:
         """Get a tool by name."""
         return self._tools.get(name)
 
-    def list_all(self) -> list[str]:
+    def _catalog_tools(self) -> list[BaseTool]:
+        """Return tools safe for generic discovery surfaces."""
+        return [tool for tool in self._tools.values() if tool.catalog_visible]
+
+    def list_all(self, *, include_explicit_only: bool = False) -> list[str]:
         """List all registered tool names."""
-        return list(self._tools.keys())
+        tools = self._tools.values() if include_explicit_only else self._catalog_tools()
+        return [tool.name for tool in tools]
 
-    def get_by_tier(self, tier: ToolTier) -> list[BaseTool]:
+    def get_by_tier(
+        self, tier: ToolTier, *, include_explicit_only: bool = False
+    ) -> list[BaseTool]:
         """Get all tools in a given tier."""
-        return [t for t in self._tools.values() if t.tier == tier]
+        tools = self._tools.values() if include_explicit_only else self._catalog_tools()
+        return [tool for tool in tools if tool.tier == tier]
 
-    def get_by_capability(self, capability: str) -> list[BaseTool]:
+    def get_by_capability(
+        self, capability: str, *, include_explicit_only: bool = False
+    ) -> list[BaseTool]:
         """Get all tools registered for a top-level capability family."""
-        return [t for t in self._tools.values() if t.capability == capability]
+        tools = self._tools.values() if include_explicit_only else self._catalog_tools()
+        return [tool for tool in tools if tool.capability == capability]
 
     def get_by_provider(self, provider: str) -> list[BaseTool]:
         """Get all tools backed by a specific provider."""
         return [t for t in self._tools.values() if t.provider == provider]
 
-    def get_by_status(self, status: ToolStatus) -> list[BaseTool]:
+    def get_by_status(
+        self, status: ToolStatus, *, include_explicit_only: bool = False
+    ) -> list[BaseTool]:
         """Get all tools with a given status."""
-        return [t for t in self._tools.values() if t.get_status() == status]
+        tools = self._tools.values() if include_explicit_only else self._catalog_tools()
+        return [tool for tool in tools if tool.get_status() == status]
 
     def get_available(self) -> list[BaseTool]:
         """Get all tools that are currently available."""
@@ -173,14 +188,20 @@ class ToolRegistry:
         """Get all tools that are currently unavailable."""
         return self.get_by_status(ToolStatus.UNAVAILABLE)
 
-    def get_by_stability(self, stability: ToolStability) -> list[BaseTool]:
+    def get_by_stability(
+        self, stability: ToolStability, *, include_explicit_only: bool = False
+    ) -> list[BaseTool]:
         """Get all tools at a given stability level."""
-        return [t for t in self._tools.values() if t.stability == stability]
+        tools = self._tools.values() if include_explicit_only else self._catalog_tools()
+        return [tool for tool in tools if tool.stability == stability]
 
-    def find_by_capability(self, capability: str) -> list[BaseTool]:
+    def find_by_capability(
+        self, capability: str, *, include_explicit_only: bool = False
+    ) -> list[BaseTool]:
         """Find tools that declare a given capability."""
+        tools = self._tools.values() if include_explicit_only else self._catalog_tools()
         return [
-            t for t in self._tools.values()
+            t for t in tools
             if capability in t.capabilities
         ]
 
@@ -207,7 +228,8 @@ class ToolRegistry:
         """
         self.ensure_discovered()
         report: dict[str, Any] = {}
-        for name, tool in self._tools.items():
+        for tool in self._catalog_tools():
+            name = tool.name
             info = tool.get_info()
             report[name] = info
         return report
@@ -216,7 +238,7 @@ class ToolRegistry:
         """Group the support envelope by top-level capability."""
         self.ensure_discovered()
         grouped: dict[str, list[dict[str, Any]]] = {}
-        for tool in self._tools.values():
+        for tool in self._catalog_tools():
             grouped.setdefault(tool.capability, []).append(tool.get_info())
         for items in grouped.values():
             items.sort(key=lambda item: (item["provider"], item["name"]))
@@ -226,7 +248,7 @@ class ToolRegistry:
         """Group the support envelope by provider."""
         self.ensure_discovered()
         grouped: dict[str, list[dict[str, Any]]] = {}
-        for tool in self._tools.values():
+        for tool in self._catalog_tools():
             grouped.setdefault(tool.provider, []).append(tool.get_info())
         for items in grouped.values():
             items.sort(key=lambda item: (item["capability"], item["name"]))
@@ -271,7 +293,10 @@ class ToolRegistry:
         menu: dict[str, dict[str, Any]] = {}
 
         # Skip selectors — they aggregate, they aren't providers themselves
-        tools = [t for t in self._tools.values() if t.provider != "selector"]
+        tools = [
+            tool for tool in self._catalog_tools()
+            if tool.provider != "selector"
+        ]
 
         for tool in tools:
             cap = tool.capability
@@ -334,7 +359,7 @@ class ToolRegistry:
           },
           "capabilities": [
             {"capability": "video_generation", "configured": 10, "total": 16,
-             "available_providers": ["fal", "heygen", ...],
+             "available_providers": ["fal", "runway", ...],
              "unavailable_providers": ["openai", ...]},
             ...
           ],
@@ -479,14 +504,14 @@ class ToolRegistry:
     def gpu_required_tools(self) -> list[str]:
         """List tools that require GPU (VRAM > 0)."""
         return [
-            t.name for t in self._tools.values()
+            t.name for t in self._catalog_tools()
             if t.resource_profile.vram_mb > 0
         ]
 
     def network_required_tools(self) -> list[str]:
         """List tools that require network access."""
         return [
-            t.name for t in self._tools.values()
+            t.name for t in self._catalog_tools()
             if t.resource_profile.network_required
         ]
 
