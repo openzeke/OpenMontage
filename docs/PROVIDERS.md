@@ -20,8 +20,9 @@ Everything you need to know about every provider in OpenMontage — setup instru
   before atomic publication.
 - **HeyGen and ElevenLabs:** retain the existing `heygen_video`,
   `elevenlabs_tts`, explicit paid-music, and sound-effect paths. Both credentials are
-  injected at runtime from Bitwarden Secrets Manager and have passed no-generation
-  account checks. Credentials must never be written into the repository.
+  fetched by exact key from the scoped `/shared/media` Infisical folder and injected
+  only into the target process. Credentials must never be written into the repository
+  or bulk-dumped into an agent session.
 
 ---
 
@@ -48,7 +49,7 @@ Everything you need to know about every provider in OpenMontage — setup instru
 ### Environment Variable Summary
 
 ```bash
-# .env — add your keys here
+# Environment variables — inject from a secret manager in production
 
 # FREE (no cost, ever)
 PEXELS_API_KEY=              # Stock photos + videos
@@ -83,7 +84,7 @@ SUNO_DISABLED=true           # OpenZeke policy: Suno remains unavailable
 
 
 # VIDEO
-HEYGEN_API_KEY=              # HeyGen avatar video gateway
+HEYGEN_API_KEY=              # HeyGen avatar/image presenter video
 RUNWAY_API_KEY=              # Runway Gen-4 video (direct)
 MUAPI_API_KEY=               # MuAPI video; explicit approval/cost required per call
 MUAPI_CLI=                   # Absolute path to official muapi-cli 0.2.7 (or install `muapi` on PATH); ffprobe is also required
@@ -263,7 +264,7 @@ explicitly approved `provider="elevenlabs"` request but never falls back to it.
 1. Go to [elevenlabs.io](https://elevenlabs.io) and click **Sign up**
 2. Go to **Profile** (bottom-left) > **API Keys**, or visit [elevenlabs.io/app/settings/api-keys](https://elevenlabs.io/app/settings/api-keys)
 3. Click **Create API Key**, name it, copy it
-4. Add to `.env`: `ELEVENLABS_API_KEY=xi_your-key-here`
+4. Store the value as `ELEVENLABS_API_KEY` in your runtime secret manager. OpenZeke injects it from Infisical `/shared/media`; do not commit it to `.env`.
 
 #### Pricing
 
@@ -575,9 +576,11 @@ Google TTS offers 700+ voices across 50+ languages. Voice names follow the patte
 
 ---
 
-### HeyGen — Avatar Video Gateway
+### HeyGen — Avatar/Image Presenter Video
 
-> **Multi-model video gateway.** Access VEO, Sora, Runway, Kling, and Seedance through a single API.
+> **Avatar/image presenter video.** OpenMontage uses HeyGen's documented
+> `POST /v3/videos` and `GET /v3/videos/{video_id}` API contract. It does not
+> route VEO, Sora, Runway, Kling, or Seedance through HeyGen.
 
 **Tools unlocked:** `heygen_video`
 **Env var:** `HEYGEN_API_KEY`
@@ -588,27 +591,26 @@ Google TTS offers 700+ voices across 50+ languages. Voice names follow the patte
 2. Navigate to the API section in settings
 3. Generate your API key
 4. Add API balance (prepaid, separate from web plan credits)
-5. Add to `.env`: `HEYGEN_API_KEY=your-key-here`
+5. Make `HEYGEN_API_KEY` available to the target process. OpenZeke stores it in
+   Infisical under `/shared/media` and retrieves that exact key at runtime.
+
+#### Required request contract
+
+- Supply exactly one visual source: `avatar_id`, `reference_image_url`,
+  `reference_image_path`, or `image_asset_id`.
+- Supply exactly one audio source: `script`, `audio_url`, or `audio_asset_id`.
+- Image-based scripted video also requires `voice_id`; avatar-based scripted
+  video may use the avatar's default voice.
+- Every paid request requires `paid_call_approved=true` and a positive finite
+  `expected_cost_usd` authorization ceiling.
+- Automatic paid retries and provider substitution are disabled. The ceiling is
+  never recorded as actual spend when HeyGen does not report cost metadata.
 
 #### Pricing
 
-| Service | Price |
-|---------|-------|
-| Avatar video (Engine III) | $0.017/sec |
-| Avatar video (Engine IV) | $0.10/sec |
-| Prompt to Video | $0.033/sec |
-| Video Translation (Speed) | $0.05/sec |
-| Video Translation (Precision) | $0.10/sec |
-
-**Web plans:**
-
-| Plan | Price | Notes |
-|------|-------|-------|
-| Free | $0 | 1 credit (demo) |
-| Creator | $24/mo | Limited credits |
-| Business | $72/mo | API access, more credits |
-
-**Free tier:** 1 credit on web platform. API is pay-as-you-go with prepaid balance.
+Pricing and included credits vary by account and engine. Review the current
+HeyGen dashboard before setting `expected_cost_usd`; do not rely on a hard-coded
+price table in this repository.
 
 ---
 

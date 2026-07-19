@@ -391,7 +391,7 @@ All config is validated via Pydantic models in `lib/config_model.py`.
 | `FAL_KEY` | flux_image, kling_video, veo_video, minimax_video, recraft_image | fal.ai hosted models (FLUX, Veo, Kling, MiniMax, Recraft) |
 | `KLING_API_KEY` | kling_official_video, kling_official_image, kling_tts, kling_avatar, kling_lip_sync | Official Kling direct API for video, image, TTS, avatar, and lip sync |
 | `KLING_API_BASE_URL` | kling_official_video, kling_official_image, kling_tts, kling_avatar, kling_lip_sync | Optional official Kling API endpoint override |
-| `HEYGEN_API_KEY` | heygen_video | Multi-provider video generation |
+| `HEYGEN_API_KEY` | heygen_video | HeyGen avatar/image presenter video generation |
 | `PEXELS_API_KEY` | pexels_image, pexels_video | Stock media |
 | `PIXABAY_API_KEY` | pixabay_image, pixabay_video | Stock media |
 | `GOOGLE_API_KEY` | google_imagen, google_tts, google_music | Google Imagen images, Google Cloud TTS, Google Lyria music |

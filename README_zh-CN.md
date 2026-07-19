@@ -184,7 +184,7 @@ XAI_API_KEY=your-key           # xAI Grok 图像编辑/生成 + Grok 视频生�
 GOOGLE_API_KEY=your-key        # Google Imagen 图像、Google TTS（700+ 种声音）
 
 # 更多视频提供商:
-HEYGEN_API_KEY=your-key        # HeyGen — 汇集 VEO、Sora、Runway、Kling 的统一网关
+HEYGEN_API_KEY=your-key        # HeyGen 虚拟人/图像口播视频
 RUNWAY_API_KEY=your-key        # Runway Gen-4 直连
 MUAPI_API_KEY=your-key         # MuAPI — 每次调用需明确端点、批准、成本和超时
 MUAPI_CLI=                     # 可选：官方 muapi-cli 0.2.7 的绝对路径
@@ -427,7 +427,7 @@ OpenMontage/
 | **Grok Imagine Video** | 云端 API | 强大的基于参考图的视频和 xAI 原生短视频生成 |
 | **Higgsfield** | 云端 API | 带 Soul ID 以实现角色一致性的多模型编排器 |
 | **MiniMax** | 云端 API | 极具成本效益 |
-| **HeyGen** | 云端 API | 多模型网关 |
+| **HeyGen** | 云端 API | 通过官方 v3 API 生成虚拟人/图片讲解视频 |
 | **MuAPI** | 云端 API | 通过官方 muapi-cli 0.2.7 明确选择端点；必须提供批准、成本和超时 |
 | **WAN 2.1** | 本地 GPU | 免费，提供 1.3B 和 14B 版本 |
 | **Hunyuan (混元)** | 本地 GPU | 免费，高质量 |

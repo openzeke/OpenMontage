@@ -245,7 +245,7 @@ XAI_API_KEY=your-key           # xAI Grok image edits/generation + Grok video ge
 GOOGLE_API_KEY=your-key        # Google Imagen images, Google TTS (700+ voices)
 
 # More video providers:
-HEYGEN_API_KEY=your-key        # HeyGen — VEO, Sora, Runway, Kling via single gateway
+HEYGEN_API_KEY=your-key        # HeyGen avatar/image presenter video
 RUNWAY_API_KEY=your-key        # Runway Gen-4 direct
 MUAPI_API_KEY=your-key         # MuAPI — explicit endpoint, approval, cost, and timeout per call
 MUAPI_CLI=                     # Optional absolute path to official muapi-cli 0.2.7
@@ -488,7 +488,7 @@ Each tool declares which Layer 3 skills it relies on. The agent reads Layer 1 to
 | **Grok Imagine Video** | Cloud API | Strong reference-image video and xAI-native short-form generation |
 | **Higgsfield** | Cloud API | Multi-model orchestrator with Soul ID for character consistency |
 | **MiniMax** | Cloud API | Cost-effective |
-| **HeyGen** | Cloud API | Multi-model gateway |
+| **HeyGen** | Cloud API | Avatar/image presenter video through the documented v3 API |
 | **MuAPI** | Cloud API | Explicit endpoint selection through official muapi-cli 0.2.7; approval, cost, and timeout required |
 | **WAN 2.1** | Local GPU | Free, 1.3B and 14B variants |
 | **Hunyuan** | Local GPU | Free, high quality |

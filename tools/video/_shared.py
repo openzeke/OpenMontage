@@ -2,35 +2,22 @@
 
 from __future__ import annotations
 
+import base64
+import ipaddress
+import math
+import mimetypes
 import os
+import re
 import shutil
 import subprocess
+import tempfile
 import time
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from tools.base_tool import ToolResult, ToolStatus
 
-
-HEYGEN_PROVIDERS = {
-    "veo_3_1": {"name": "Google VEO 3.1", "quality": "highest", "speed": "slow"},
-    "veo_3_1_fast": {"name": "Google VEO 3.1 Fast", "quality": "high", "speed": "medium"},
-    "veo3": {"name": "Google VEO 3", "quality": "high", "speed": "slow"},
-    "veo3_fast": {"name": "Google VEO 3 Fast", "quality": "high", "speed": "medium"},
-    "veo2": {"name": "Google VEO 2", "quality": "medium", "speed": "medium"},
-    "kling_pro": {"name": "Kling Pro", "quality": "high", "speed": "medium"},
-    "kling_v2": {"name": "Kling v2", "quality": "medium", "speed": "fast"},
-    "sora_v2": {"name": "Sora v2", "quality": "high", "speed": "slow"},
-    "sora_v2_pro": {"name": "Sora v2 Pro", "quality": "highest", "speed": "slow"},
-    "runway_gen4": {"name": "Runway Gen-4", "quality": "high", "speed": "medium"},
-    # NOTE: HeyGen's `seedance_lite` / `seedance_pro` provider strings map to
-    # Seedance 1.x. Seedance 2.0 on HeyGen is exposed through Video Agent and
-    # Avatar Shots endpoints, NOT via the workflow provider parameter. For 2.0
-    # access today, use `seedance_video` (fal.ai) or `seedance_replicate`.
-    "seedance_lite": {"name": "Seedance Lite (1.x)", "quality": "medium", "speed": "fast"},
-    "seedance_pro": {"name": "Seedance Pro (1.x)", "quality": "high", "speed": "medium"},
-    "ltx_distilled": {"name": "LTX Distilled", "quality": "low", "speed": "fastest"},
-}
 
 WAN_VARIANTS = {
     "wan2.1-1.3b": {
@@ -383,11 +370,11 @@ def generate_local_video(
     )
 
 
-def poll_heygen(execution_id: str, api_key: str, timeout: int = 600) -> str:
+def poll_heygen(video_id: str, api_key: str, timeout: int = 600) -> dict[str, Any]:
     import requests
 
-    headers = {"X-Api-Key": api_key}
-    url = f"https://api.heygen.com/v1/workflows/executions/{execution_id}"
+    headers = {"x-api-key": api_key}
+    url = f"https://api.heygen.com/v3/videos/{video_id}"
     deadline = time.time() + timeout
     interval = 5.0
 
@@ -398,21 +385,65 @@ def poll_heygen(execution_id: str, api_key: str, timeout: int = 600) -> str:
         status = data.get("status", "")
 
         if status == "completed":
-            video_url = (
-                data.get("output", {}).get("video", {}).get("video_url")
-                or data.get("output", {}).get("video_url")
-            )
-            if video_url:
-                return video_url
-            raise RuntimeError(f"Completed but no video_url in output: {data}")
+            if data.get("video_url"):
+                return data
+            raise RuntimeError(f"HeyGen video {video_id} completed without a video_url")
 
-        if status in {"failed", "error"}:
-            raise RuntimeError(f"HeyGen generation failed: {data.get('error', 'Unknown')}")
+        if status == "failed":
+            failure_code = data.get("failure_code")
+            if isinstance(failure_code, str) and re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", failure_code):
+                raise RuntimeError(f"HeyGen generation failed (code={failure_code}).")
+            raise RuntimeError("HeyGen generation failed.")
+        if status not in {"pending", "processing"}:
+            raise RuntimeError("HeyGen returned an unsupported video status.")
 
         time.sleep(min(interval, max(0.0, deadline - time.time())))
         interval = min(interval * 1.2, 30.0)
 
-    raise TimeoutError(f"HeyGen execution {execution_id} timed out after {timeout}s")
+    raise TimeoutError(f"HeyGen video {video_id} timed out after {timeout}s")
+
+
+def _is_valid_video(path: Path) -> bool:
+    ffprobe = shutil.which("ffprobe")
+    if not ffprobe or not path.is_file() or path.stat().st_size == 0:
+        return False
+    try:
+        completed = subprocess.run(
+            [
+                ffprobe,
+                "-v",
+                "error",
+                "-show_entries",
+                "stream=codec_type",
+                "-of",
+                "default=noprint_wrappers=1:nokey=1",
+                str(path),
+            ],
+            capture_output=True,
+            text=True,
+            timeout=15,
+            check=False,
+            shell=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return completed.returncode == 0 and "video" in completed.stdout.splitlines()
+
+
+def _is_safe_https_url(value: Any) -> bool:
+    if not isinstance(value, str):
+        return False
+    parsed = urlsplit(value)
+    if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password:
+        return False
+    hostname = parsed.hostname.lower()
+    if hostname == "localhost" or hostname.endswith((".localhost", ".local")):
+        return False
+    try:
+        address = ipaddress.ip_address(hostname)
+    except ValueError:
+        return True
+    return address.is_global
 
 
 def upload_image_fal(image_path: str) -> str:
@@ -454,115 +485,168 @@ def upload_image_fal(image_path: str) -> str:
     return data["file_url"]
 
 
-def upload_image_heygen(image_path: str, api_key: str) -> str:
-    """Upload a local image to HeyGen and return a public URL.
-
-    Tries the v2 presigned-upload endpoint first, falls back to fal.ai storage.
-    """
-    import requests
-
-    path = Path(image_path)
-    if not path.exists():
-        raise FileNotFoundError(f"Image not found: {image_path}")
-
-    # Try HeyGen v2 presigned upload
-    try:
-        resp = requests.post(
-            "https://api.heygen.com/v2/assets/upload",
-            headers={"X-Api-Key": api_key, "Content-Type": "application/json"},
-            json={"content_type": "image/png", "file_name": path.name},
-            timeout=30,
-        )
-        if resp.status_code == 200:
-            data = resp.json().get("data", {})
-            upload_url = data.get("upload_url")
-            file_url = data.get("url") or data.get("file_url")
-            if upload_url and file_url:
-                put_resp = requests.put(
-                    upload_url,
-                    headers={"Content-Type": "image/png"},
-                    data=path.read_bytes(),
-                    timeout=60,
-                )
-                put_resp.raise_for_status()
-                return file_url
-    except Exception:
-        pass
-
-    # Fallback to fal.ai storage upload
-    return upload_image_fal(image_path)
-
-
 def generate_heygen_video(inputs: dict[str, Any]) -> ToolResult:
     import requests
+
+    if inputs.get("paid_call_approved") is not True:
+        return ToolResult(success=False, error="HeyGen generation requires paid_call_approved=true.")
+    expected_cost = inputs.get("expected_cost_usd")
+    if (
+        isinstance(expected_cost, bool)
+        or not isinstance(expected_cost, (int, float))
+        or not math.isfinite(float(expected_cost))
+        or float(expected_cost) <= 0
+    ):
+        return ToolResult(success=False, error="HeyGen generation requires a positive finite expected_cost_usd.")
+    expected_cost = float(expected_cost)
 
     api_key = os.environ.get("HEYGEN_API_KEY")
     if not api_key:
         return ToolResult(success=False, error="HEYGEN_API_KEY not set.")
 
-    provider = inputs.get("provider_variant", "veo_3_1")
-    if provider not in HEYGEN_PROVIDERS:
+    avatar_id = inputs.get("avatar_id")
+    ref_url = inputs.get("reference_image_url")
+    ref_path = inputs.get("reference_image_path")
+    image_asset_id = inputs.get("image_asset_id")
+    visual_sources = [value for value in (avatar_id, ref_url, ref_path, image_asset_id) if value]
+    if len(visual_sources) != 1:
         return ToolResult(
             success=False,
-            error=f"Unknown provider_variant: {provider}. Available: {', '.join(sorted(HEYGEN_PROVIDERS))}",
+            error="HeyGen requires exactly one visual source: avatar_id, reference_image_url, reference_image_path, or image_asset_id.",
         )
 
-    prompt = inputs["prompt"]
+    script = inputs.get("script")
+    audio_url = inputs.get("audio_url")
+    audio_asset_id = inputs.get("audio_asset_id")
+    audio_sources = [value for value in (script, audio_url, audio_asset_id) if value]
+    if len(audio_sources) != 1:
+        return ToolResult(
+            success=False,
+            error="HeyGen requires exactly one audio source: script, audio_url, or audio_asset_id.",
+        )
+    if not avatar_id and script and not inputs.get("voice_id"):
+        return ToolResult(success=False, error="HeyGen image videos require voice_id when script is used.")
+
+    motion_prompt = inputs.get("motion_prompt") or inputs.get("prompt")
     aspect_ratio = inputs.get("aspect_ratio", "16:9")
-    operation = inputs.get("operation", "text_to_video")
-    workflow_input: dict[str, Any] = {
-        "prompt": prompt,
-        "provider": provider,
+    request_payload: dict[str, Any] = {
+        "type": "avatar" if avatar_id else "image",
         "aspect_ratio": aspect_ratio,
+        "output_format": "mp4",
     }
-    if operation == "image_to_video":
-        ref_url = inputs.get("reference_image_url")
-        ref_path = inputs.get("reference_image_path")
-        if ref_path and not ref_url:
-            ref_url = upload_image_heygen(ref_path, api_key)
-        if not ref_url:
-            return ToolResult(
-                success=False,
-                error="image_to_video requires reference_image_url or reference_image_path",
-            )
-        workflow_input["reference_image_url"] = ref_url
+    if avatar_id:
+        request_payload["avatar_id"] = avatar_id
+    elif ref_url:
+        request_payload["image"] = {"type": "url", "url": ref_url}
+    elif image_asset_id:
+        request_payload["image"] = {"type": "asset_id", "asset_id": image_asset_id}
+    else:
+        path = Path(ref_path)
+        if not path.is_file():
+            return ToolResult(success=False, error=f"HeyGen reference image not found: {path}")
+        media_type = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
+        if not media_type.startswith("image/"):
+            return ToolResult(success=False, error=f"HeyGen reference_image_path must be an image: {path}")
+        request_payload["image"] = {
+            "type": "base64",
+            "media_type": media_type,
+            "data": base64.b64encode(path.read_bytes()).decode("ascii"),
+        }
+
+    for key, value in (
+        ("script", script),
+        ("audio_url", audio_url),
+        ("audio_asset_id", audio_asset_id),
+        ("voice_id", inputs.get("voice_id")),
+        ("motion_prompt", motion_prompt),
+        ("title", inputs.get("title")),
+        ("resolution", inputs.get("resolution")),
+    ):
+        if value is not None:
+            request_payload[key] = value
+
+    requested_output_path = inputs.get("output_path")
+    if requested_output_path is not None:
+        if not isinstance(requested_output_path, str) or not requested_output_path.strip():
+            return ToolResult(success=False, error="HeyGen output_path must target a regular file.")
+        output_candidate = Path(requested_output_path)
+        if output_candidate.is_symlink() or (output_candidate.exists() and not output_candidate.is_file()):
+            return ToolResult(success=False, error="HeyGen output_path must target a regular file.")
+        preflight_path: Path | None = None
+        try:
+            output_candidate.parent.mkdir(parents=True, exist_ok=True)
+            with tempfile.NamedTemporaryFile(
+                prefix=".heygen-output-preflight.",
+                dir=output_candidate.parent,
+                delete=False,
+            ) as preflight:
+                preflight_path = Path(preflight.name)
+        except OSError:
+            return ToolResult(success=False, error="HeyGen could not prepare the output directory.")
+        finally:
+            if preflight_path is not None:
+                preflight_path.unlink(missing_ok=True)
 
     response = requests.post(
-        "https://api.heygen.com/v1/workflows/executions",
-        headers={"X-Api-Key": api_key, "Content-Type": "application/json"},
-        json={"workflow_type": "GenerateVideoNode", "input": workflow_input},
+        "https://api.heygen.com/v3/videos",
+        headers={"x-api-key": api_key, "Content-Type": "application/json"},
+        json=request_payload,
         timeout=30,
     )
     response.raise_for_status()
     payload = response.json()
-    execution_id = payload.get("data", {}).get("execution_id")
-    if not execution_id:
-        return ToolResult(success=False, error=f"No execution_id in response: {payload}")
+    video_id = payload.get("data", {}).get("video_id")
+    if not isinstance(video_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", video_id):
+        return ToolResult(success=False, error="HeyGen create response did not include a valid video_id.")
 
-    video_url = poll_heygen(execution_id, api_key, timeout=600)
-    output_path = Path(inputs.get("output_path", f"heygen_video_{execution_id}.mp4"))
+    video = poll_heygen(video_id, api_key, timeout=600)
+    video_url = video["video_url"]
+    if not _is_safe_https_url(video_url):
+        return ToolResult(success=False, error="HeyGen completed without a valid HTTPS video_url.")
+    output_path = Path(inputs.get("output_path", f"heygen_video_{video_id}.mp4"))
     output_path.parent.mkdir(parents=True, exist_ok=True)
     download = requests.get(video_url, timeout=120)
     download.raise_for_status()
-    output_path.write_bytes(download.content)
+    staging_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            prefix=f".{output_path.name}.",
+            suffix=".part",
+            dir=output_path.parent,
+            delete=False,
+        ) as staging:
+            staging.write(download.content)
+            staging_path = Path(staging.name)
+        if not _is_valid_video(staging_path):
+            return ToolResult(success=False, error="HeyGen download was not a valid video artifact.")
+        os.replace(staging_path, output_path)
+        staging_path = None
+    except OSError:
+        return ToolResult(success=False, error="HeyGen could not publish the downloaded video artifact.")
+    finally:
+        if staging_path is not None:
+            staging_path.unlink(missing_ok=True)
 
-    meta = HEYGEN_PROVIDERS[provider]
+    source_type = "avatar" if avatar_id else "image"
     return ToolResult(
         success=True,
         data={
             "provider": "heygen",
-            "provider_variant": provider,
-            "provider_name": meta["name"],
+            "provider_name": "HeyGen Avatar Video",
             "mode": "api",
-            "prompt": prompt,
+            "motion_prompt": motion_prompt,
             "aspect_ratio": aspect_ratio,
-            "operation": operation,
-            "execution_id": execution_id,
+            "operation": f"{source_type}_video",
+            "video_id": video_id,
             "output": str(output_path),
             "format": "mp4",
+            "duration_seconds": video.get("duration"),
+            "cost_reported": False,
+            "expected_cost_ceiling_usd": expected_cost,
+            **probe_output(output_path),
         },
         artifacts=[str(output_path)],
-        model=provider,
+        model=source_type,
     )
 
 
